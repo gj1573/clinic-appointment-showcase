@@ -25,15 +25,17 @@ public class AppointmentService {
     private final PatientMapper patients;
     private final ClinicSlotMapper slots;
     private final Clock clock;
+    private final BookingAdmission admission;
     private final TransactionTemplate bookingTransaction;
     private final TransactionTemplate statusTransaction;
 
     public AppointmentService(AppointmentMapper appointments, PatientMapper patients, ClinicSlotMapper slots,
-                              Clock clock, PlatformTransactionManager transactionManager) {
+                              Clock clock, PlatformTransactionManager transactionManager, BookingAdmission admission) {
         this.appointments = appointments;
         this.patients = patients;
         this.slots = slots;
         this.clock = clock;
+        this.admission = admission;
         this.bookingTransaction = new TransactionTemplate(transactionManager);
         this.statusTransaction = new TransactionTemplate(transactionManager);
         this.statusTransaction.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
@@ -107,6 +109,15 @@ public class AppointmentService {
         Appointment previous = appointments.findByRequest(ownerUserId, requestId);
         if (previous != null) return replay(previous, patientId, slotId);
 
+        return admission.execute(slotId, () -> createBooking(ownerUserId, patientId, slotId, requestId), () -> {
+            // A concurrent attempt may have committed after the initial lookup.
+            Appointment committed = appointments.findByRequest(ownerUserId, requestId);
+            if (committed != null) return replay(committed, patientId, slotId);
+            throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "挂号请求较多，请稍后重试");
+        });
+    }
+
+    private Appointment createBooking(long ownerUserId, long patientId, long slotId, String requestId) {
         try {
             return bookingTransaction.execute(transaction -> {
                 // Lock the parent row before the insert acquires its foreign key lock.

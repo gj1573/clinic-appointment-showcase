@@ -8,6 +8,12 @@ spring:
     password: ${CLINIC_DB_PASSWORD:}
   jackson:
     time-zone: Asia/Shanghai
+  redis:
+    host: ${CLINIC_REDIS_HOST:127.0.0.1}
+    port: ${CLINIC_REDIS_PORT:6379}
+    password: ${CLINIC_REDIS_PASSWORD:}
+    connect-timeout: 250ms
+    timeout: 250ms
 mybatis:
   configuration:
     map-underscore-to-camel-case: true
@@ -16,6 +22,9 @@ logging:
     org.springframework.web.client.RestTemplate: INFO
     org.springframework.web.servlet.mvc.method.annotation: INFO
 clinic:
+  booking:
+    redis-limit: ${CLINIC_BOOKING_REDIS_LIMIT:0}
+    redis-key-prefix: ${CLINIC_BOOKING_REDIS_KEY_PREFIX:clinic:booking:leases}
   auth:
     secret: ${CLINIC_JWT_SECRET}
     demo-enabled: ${CLINIC_DEMO_ENABLED:false}

@@ -18,7 +18,9 @@ public class ApiExceptionHandler {
 
     @ExceptionHandler(ApiException.class)
     public ResponseEntity<Result<Void>> apiError(ApiException exception) {
-        return ResponseEntity.status(exception.status()).body(Result.error(exception.getMessage()));
+        ResponseEntity.BodyBuilder response = ResponseEntity.status(exception.status());
+        if (exception.status() == HttpStatus.SERVICE_UNAVAILABLE) response.header("Retry-After", "1");
+        return response.body(Result.error(exception.getMessage()));
     }
 
     @ExceptionHandler(HttpMessageNotReadableException.class)
