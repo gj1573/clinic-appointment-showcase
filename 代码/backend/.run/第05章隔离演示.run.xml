@@ -1,0 +1,17 @@
+<component name="ProjectRunConfigurationManager">
+  <configuration default="false" name="第 05 章隔离演示" type="Application" factoryName="Application">
+    <envs>
+      <env name="CLINIC_DB_URL" value="jdbc:mysql://127.0.0.1:3306/clinic_ch05_demo?connectionTimeZone=Asia%2FShanghai" />
+      <env name="CLINIC_DEMO_ENABLED" value="true" />
+      <env name="CLINIC_PORT" value="18105" />
+      <env name="CLINIC_STAFF_ORIGIN" value="http://localhost:15175" />
+      <env name="CLINIC_TEST_CLOCK_FILE" value="../.local/clinic-ch05-clock.txt" />
+    </envs>
+    <option name="MAIN_CLASS_NAME" value="com.clinicacceptance.Chapter04Application" />
+    <module name="clinic-server" />
+    <option name="WORKING_DIRECTORY" value="$PROJECT_DIR$/clinic-server" />
+    <method v="2">
+      <option name="Make" enabled="true" />
+    </method>
+  </configuration>
+</component>

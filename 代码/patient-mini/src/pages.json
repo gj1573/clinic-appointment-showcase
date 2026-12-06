@@ -1,0 +1,15 @@
+{
+  "pages": [
+    {
+      "path": "pages/patients/index",
+      "style": {
+        "navigationBarTitleText": "门诊预约"
+      }
+    }
+  ],
+  "globalStyle": {
+    "navigationBarBackgroundColor": "#0e6a59",
+    "navigationBarTextStyle": "white",
+    "backgroundColor": "#f1f6f3"
+  }
+}

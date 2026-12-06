@@ -1,0 +1,73 @@
+package com.clinic.mapper;
+
+import com.clinic.model.ClinicSlot;
+import com.clinic.model.SlotPeriod;
+import org.apache.ibatis.annotations.Arg;
+import org.apache.ibatis.annotations.ConstructorArgs;
+import org.apache.ibatis.annotations.Insert;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.ResultMap;
+import org.apache.ibatis.annotations.Results;
+import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
+
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.util.List;
+
+public interface ClinicSlotMapper {
+    String SLOTS = """
+            SELECT s.id, s.doctor_id, doctor.name AS doctor_name, d.id AS department_id,
+                   d.name AS department_name, s.service_date, s.period, s.capacity, s.remaining
+            FROM clinic_slot s
+            JOIN staff doctor ON doctor.id = s.doctor_id
+            JOIN department d ON d.id = doctor.department_id
+            WHERE s.service_date = #{date}
+            """;
+
+    @Insert("""
+            INSERT INTO clinic_slot (doctor_id, service_date, period, capacity, remaining)
+            VALUES (#{doctorId}, #{date}, #{period}, #{capacity}, #{capacity})
+            """)
+    void insert(@Param("doctorId") long doctorId, @Param("date") LocalDate date,
+                @Param("period") SlotPeriod period, @Param("capacity") int capacity);
+
+    @Select("SELECT id FROM clinic_slot WHERE id = #{slotId} FOR UPDATE")
+    Long lockById(long slotId);
+
+    @Update("""
+            UPDATE clinic_slot SET remaining = remaining - 1
+            WHERE id = #{slotId} AND remaining > 0
+              AND TIMESTAMP(service_date, CASE period WHEN 'AM' THEN #{am} ELSE #{pm} END) > #{now}
+            """)
+    int takeOne(@Param("slotId") long slotId, @Param("now") LocalDateTime now,
+                @Param("am") LocalTime am, @Param("pm") LocalTime pm);
+
+    @Update("UPDATE clinic_slot SET remaining = remaining + 1 WHERE id = #{slotId} AND remaining < capacity")
+    int returnOne(long slotId);
+
+    @Select(SLOTS + " AND s.doctor_id = #{doctorId} AND s.period = #{period}")
+    @Results(id = "clinicSlot")
+    @ConstructorArgs({
+            @Arg(column = "id", javaType = long.class, id = true),
+            @Arg(column = "doctor_id", javaType = long.class),
+            @Arg(column = "doctor_name", javaType = String.class),
+            @Arg(column = "department_id", javaType = long.class),
+            @Arg(column = "department_name", javaType = String.class),
+            @Arg(column = "service_date", javaType = LocalDate.class),
+            @Arg(column = "period", javaType = SlotPeriod.class),
+            @Arg(column = "capacity", javaType = int.class),
+            @Arg(column = "remaining", javaType = int.class)
+    })
+    ClinicSlot find(@Param("doctorId") long doctorId, @Param("date") LocalDate date,
+                    @Param("period") SlotPeriod period);
+
+    @Select(SLOTS + " ORDER BY s.period, s.doctor_id")
+    @ResultMap("clinicSlot")
+    List<ClinicSlot> listByDate(LocalDate date);
+
+    @Select(SLOTS + " AND d.id = #{departmentId} ORDER BY s.period, s.doctor_id")
+    @ResultMap("clinicSlot")
+    List<ClinicSlot> listByDepartment(@Param("departmentId") long departmentId, @Param("date") LocalDate date);
+}

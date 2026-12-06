@@ -1,0 +1,42 @@
+[CmdletBinding()]
+param(
+    [ValidatePattern('^clinic_ch0[45]_[a-zA-Z0-9_]+$')]
+    [ValidateLength(1, 64)]
+    [string]$Database = 'clinic_ch05_demo',
+    [ValidateRange(1, 65535)]
+    [int]$Port = 3306,
+    [string]$User = 'root',
+    [string]$MySql = 'mysql.exe',
+    [switch]$PromptForPassword
+)
+
+$ErrorActionPreference = 'Stop'
+$sqlDirectory = Join-Path $PSScriptRoot '../sql'
+$files = @('01-init.sql', '02-clinic-slot.sql', '03-appointment.sql')
+$sql = foreach ($file in $files) {
+    $contents = Get-Content -LiteralPath (Join-Path $sqlDirectory $file) -Raw -Encoding utf8
+    if ($file -eq '01-init.sql') {
+        $contents.Replace('clinic_appointment', $Database)
+    } else {
+        $contents
+    }
+}
+
+$mysqlArgs = @('--protocol=TCP', '--host=127.0.0.1', "--port=$Port", "--user=$User", '--default-character-set=utf8mb4', '--batch')
+$previousPassword = $env:MYSQL_PWD
+try {
+    if ($PromptForPassword) {
+        $securePassword = Read-Host 'MySQL 管理账号口令' -AsSecureString
+        $env:MYSQL_PWD = [System.Net.NetworkCredential]::new('', $securePassword).Password
+    }
+    $OutputEncoding = [Text.UTF8Encoding]::new($false)
+    ($sql -join [Environment]::NewLine) | & $MySql @mysqlArgs
+    if ($LASTEXITCODE -ne 0) {
+        throw "MySQL 初始化 $Database 失败，退出码 $LASTEXITCODE"
+    }
+    Write-Output "$Database 已依次执行 $($files -join ' → ')"
+} finally {
+    if ($PromptForPassword) {
+        $env:MYSQL_PWD = $previousPassword
+    }
+}

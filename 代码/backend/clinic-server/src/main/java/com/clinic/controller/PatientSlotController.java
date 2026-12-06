@@ -1,0 +1,36 @@
+package com.clinic.controller;
+
+import com.clinic.auth.Identity;
+import com.clinic.auth.RequireRole;
+import com.clinic.common.Result;
+import com.clinic.model.ClinicSlot;
+import com.clinic.model.Department;
+import com.clinic.service.ClinicSlotService;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
+
+@RestController
+@RequestMapping("/api/user")
+@RequireRole(Identity.Role.PATIENT)
+public class PatientSlotController {
+    private final ClinicSlotService slots;
+
+    public PatientSlotController(ClinicSlotService slots) {
+        this.slots = slots;
+    }
+
+    @GetMapping("/departments")
+    public Result<List<Department>> departments() {
+        return Result.success(slots.listDepartments());
+    }
+
+    @GetMapping("/slots")
+    public Result<List<ClinicSlot>> list(@RequestParam("departmentId") long departmentId,
+                                      @RequestParam("date") String date) {
+        return Result.success(slots.listPatientSlots(departmentId, date));
+    }
+}

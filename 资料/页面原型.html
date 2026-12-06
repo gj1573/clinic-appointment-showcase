@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>门诊预约 · 交互原型</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f5ee;color:#203936;font:16px/1.6 "Microsoft YaHei",sans-serif}main{max-width:920px;margin:30px auto;padding:0 18px}h1{font-size:clamp(26px,5vw,40px);margin:0}h2{font-size:20px;margin:0 0 12px}p{margin:6px 0}header,section,article{margin-bottom:18px}article{background:white;border:1px solid #ccdad5;padding:18px;border-radius:12px}label{display:inline-flex;flex-direction:column;font-size:14px;margin:4px 8px 8px 0}input,select,button{font:inherit;padding:7px 10px;border-radius:6px;border:1px solid #9db6af}button{background:#146659;color:white;cursor:pointer;margin:4px 6px 4px 0}button:disabled{background:#e4ebe8;color:#455d56;cursor:default}nav{margin:14px 0}nav button[aria-pressed=false]{background:white;color:#146659}.row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;border-top:1px solid #dce6e1;padding:10px 0}.hint{color:#516861;font-size:14px}#feedback{min-height:26px;color:#814222;font-weight:bold}[hidden]{display:none!important}
+</style>
+<main><header><h1>门诊预约与接诊</h1><p class="hint">离线交互原型 · 虚构数据，刷新后重置。三个视图共用排班和预约。</p>
+<nav aria-label="演示角色"><button data-view="patient">患者小程序</button><button data-view="admin">管理员工作台</button><button data-view="doctor">医生工作台</button></nav>
+<label>演示时钟（2030-05-20）<select id="clock"><option value="08">08:00 · 开诊前</option><option value="10">10:00 · 上午接诊</option><option value="15">15:00 · 下午接诊</option></select></label>
+<p id="feedback" role="status"></p></header>
+
+<section id="patient"><article><h2>就诊人</h2><label>本次就诊人<select id="person"></select></label>
+<form id="add-person"><label>新就诊人昵称<input id="nickname" required maxlength="30"></label><button>添加就诊人</button></form></article>
+<article><h2>选择号源</h2><label>科室<select id="department"><option>内科</option><option>外科</option></select></label><label>就诊日期<input id="patient-date" type="date" value="2030-05-20"></label><div id="available"></div></article>
+<article id="confirm" hidden><h2>确认预约</h2><p id="summary"></p><button id="book">提交预约</button><button id="back">返回选号</button></article>
+<article><h2>我的预约</h2><div id="my-list"></div></article></section>
+
+<section id="admin" hidden><article><h2>发布排班</h2><form id="publish">
+<label>医生<select id="staff"><option value="0">林医生 · 内科</option><option value="1">陈医生 · 外科</option></select></label>
+<label>日期<input type="date" id="publish-date" value="2030-05-20" required></label>
+<label>时段<select id="period"><option value="AM">上午 09:00</option><option value="PM">下午 14:00</option></select></label>
+<label>号源数<input id="capacity" type="number" min="1" step="1" value="3" required></label><button>发布</button></form></article>
+<article><h2>已发布排班</h2><label>查看日期<input id="admin-date" type="date" value="2030-05-20"></label><div id="slots"></div></article></section>
+
+<section id="doctor" hidden><article><h2>我的接诊名单</h2>
+<label>演示医生<select id="doctor-id"><option value="0">林医生</option><option value="1">陈医生</option></select></label>
+<label>排班日期<input id="doctor-date" type="date" value="2030-05-20"></label><div id="queue"></div></article></section></main>
+<script>
+const el = id => document.getElementById(id);
+const doctors = [{name:'林医生',dept:'内科'},{name:'陈医生',dept:'外科'}];
+const people = ['小禾'];
+const slots = [{doctor:0,date:'2030-05-20',period:'AM',capacity:2,left:2}];
+const appointments = [];
+let selected = null;
+const today = '2030-05-20';
+const statusName = {BOOKED:'已预约',CANCELLED:'已取消',SEEN:'已接诊'};
+const start = s => s.period === 'AM' ? '09' : '14';
+const future = s => s.date + start(s) > today + el('clock').value;
+const describe = s => [doctors[s.doctor].dept,doctors[s.doctor].name,s.date,start(s)+':00'].join(' · ');
+function message(value) { el('feedback').textContent = value; }
+function row(list, label, action, run, disabled=false) {
+  const item = document.createElement('div');
+  item.className = 'row';
+  const text = document.createElement('span');
+  text.textContent = label;
+  item.append(text);
+  if (action) {
+    const button = document.createElement('button');
+    button.textContent = action;
+    button.disabled = disabled;
+    button.onclick = run;
+    item.append(button);
+  }
+  list.append(item);
+}
+function empty(list, value) { if (!list.childElementCount) list.textContent = value; }
+function render() {
+  for (const id of ['available','my-list','slots','queue']) el(id).replaceChildren();
+  for (const s of slots) {
+    const label = describe(s)+' · 余 '+s.left+'/'+s.capacity;
+    if (s.date === el('admin-date').value) row(el('slots'),label);
+    if (future(s) && s.date === el('patient-date').value && doctors[s.doctor].dept === el('department').value) {
+      row(el('available'),label,s.left ? '预约' : '已约满',()=>{selected=s; render();},!s.left);
+    }
+  }
+  el('confirm').hidden = !selected;
+  if (selected) el('summary').textContent = people[Number(el('person').value)]+' · '+describe(selected);
+  for (const a of [...appointments].reverse()) {
+    const s = a.slot;
+    const label = people[a.person]+' · '+describe(s)+' · '+statusName[a.status];
+    row(el('my-list'),label,a.status==='BOOKED' && future(s) ? '取消预约' : '',()=>{
+      a.status='CANCELLED'; s.left++; message('已取消预约，号源已回补。'); render();
+    });
+    if (s.doctor===Number(el('doctor-id').value) && s.date===el('doctor-date').value && a.status!=='CANCELLED') {
+      row(el('queue'),label,a.status==='BOOKED' ? '确认接诊' : '',()=>{
+        a.status='SEEN'; message('已接诊，患者端可查看状态。'); render();
+      },future(s) || s.date!==today);
+    }
+  }
+  empty(el('available'),'该科室当天暂无可预约时段。');
+  empty(el('my-list'),'暂无预约。');
+  empty(el('queue'),'该医生当日暂无接诊记录。');
+  empty(el('slots'),'当天尚未发布排班。');
+}
+function addOption(name,index) {
+  const option = document.createElement('option');
+  option.value = index; option.textContent = name; el('person').append(option);
+}
+function switchView(view) {
+  for (const button of document.querySelectorAll('[data-view]')) {
+    const active = button.dataset.view === view;
+    el(button.dataset.view).hidden = !active;
+    button.setAttribute('aria-pressed',String(active));
+  }
+  selected=null; message(''); render();
+}
+for (const button of document.querySelectorAll('[data-view]')) button.onclick=()=>switchView(button.dataset.view);
+el('add-person').onsubmit = event => {
+  event.preventDefault();
+  const name = el('nickname').value.trim();
+  if (!name) return message('请输入就诊人昵称。');
+  people.push(name); addOption(name,people.length-1); el('person').value=people.length-1;
+  el('nickname').value=''; message('已添加就诊人。'); render();
+};
+el('publish').onsubmit = event => {
+  event.preventDefault();
+  const doctor=Number(el('staff').value), date=el('publish-date').value, period=el('period').value;
+  const capacity=Number(el('capacity').value);
+  const s={doctor,date,period,capacity,left:capacity};
+  if (!Number.isSafeInteger(capacity) || capacity<1 || !date) return message('请填写日期和有效号源数。');
+  if (!future(s)) return message('该时段已开始。');
+  if (slots.some(x=>x.doctor===doctor && x.date===date && x.period===period)) return message('该医生同一时段已经发布。');
+  slots.push(s); el('admin-date').value=date; message('排班已发布。'); render();
+};
+el('book').onclick = () => {
+  const person=Number(el('person').value), slot=selected;
+  if (!slot || !slot.left || !future(slot)) return message('该时段已不可预约。');
+  if (appointments.some(a=>a.slot===slot && a.person===person && a.status!=='CANCELLED')) return message('该就诊人已有此时段的预约。');
+  slot.left--; appointments.push({person,slot,status:'BOOKED'}); selected=null;
+  message('挂号成功。'); render();
+};
+el('back').onclick=()=>{selected=null;render();};
+for (const id of ['clock','department','patient-date','doctor-id','doctor-date','admin-date']) {
+  el(id).onchange=()=>{selected=null;message('');render();};
+}
+el('person').onchange=render;
+addOption(people[0],0); switchView('patient');
+</script></html>

@@ -1,0 +1,67 @@
+let defaultBaseUrl = 'http://127.0.0.1:8091'
+// #ifdef H5
+defaultBaseUrl = ''
+// #endif
+
+const baseUrl = (import.meta.env.VITE_CLINIC_API_BASE || defaultBaseUrl).replace(/\/+$/, '')
+export const demoEnabled = import.meta.env.VITE_CLINIC_DEMO === 'true'
+
+function request(path, { method = 'GET', data, token } = {}) {
+  const header = { 'Content-Type': 'application/json' }
+  if (token) header.Authorization = 'Bearer ' + token
+
+  return new Promise((resolve, reject) => {
+    uni.request({
+      url: baseUrl + path,
+      method,
+      data,
+      header,
+      timeout: 10000,
+      success(response) {
+        if (response.statusCode === 200 && response.data?.code === 1) {
+          resolve(response.data.data)
+          return
+        }
+        const error = new Error(response.data?.msg || '服务暂时不可用，请重试')
+        error.status = response.statusCode
+        reject(error)
+      },
+      fail(failure) {
+        const timedOut = failure.errMsg?.includes('timeout')
+        reject(new Error(timedOut ? '请求超时，请重试' : '无法连接门诊服务，请检查网络后重试'))
+      }
+    })
+  })
+}
+
+export function login(credentials) {
+  return request('/api/user/login', { method: 'POST', data: credentials })
+}
+
+export function listPatients(token) {
+  return request('/api/user/patients', { token })
+}
+
+export function addPatient(token, displayName) {
+  return request('/api/user/patients', { token, method: 'POST', data: { displayName } })
+}
+
+export function listDepartments(token) {
+  return request('/api/user/departments', { token })
+}
+
+export function listPatientSlots(token, departmentId, date) {
+  return request('/api/user/slots', { token, data: { departmentId, date } })
+}
+
+export function bookAppointment(token, data) {
+  return request('/api/user/appointments', { token, method: 'POST', data })
+}
+
+export function listAppointments(token) {
+  return request('/api/user/appointments', { token })
+}
+
+export function cancelAppointment(token, id) {
+  return request(`/api/user/appointments/${id}/cancel`, { token, method: 'POST' })
+}

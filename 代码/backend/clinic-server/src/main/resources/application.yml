@@ -1,0 +1,25 @@
+server:
+  port: ${CLINIC_PORT:8091}
+  address: ${CLINIC_BIND_ADDRESS:127.0.0.1}
+spring:
+  datasource:
+    url: ${CLINIC_DB_URL:jdbc:mysql://127.0.0.1:3306/clinic_appointment?connectionTimeZone=Asia%2FShanghai}
+    username: ${CLINIC_DB_USER}
+    password: ${CLINIC_DB_PASSWORD:}
+  jackson:
+    time-zone: Asia/Shanghai
+mybatis:
+  configuration:
+    map-underscore-to-camel-case: true
+logging:
+  level:
+    org.springframework.web.client.RestTemplate: INFO
+    org.springframework.web.servlet.mvc.method.annotation: INFO
+clinic:
+  auth:
+    secret: ${CLINIC_JWT_SECRET}
+    demo-enabled: ${CLINIC_DEMO_ENABLED:false}
+    demo-password: ${CLINIC_DEMO_PASSWORD:}
+    wechat-app-id: ${CLINIC_WECHAT_APP_ID:}
+    wechat-secret: ${CLINIC_WECHAT_SECRET:}
+  staff-origin: ${CLINIC_STAFF_ORIGIN:http://localhost:5173}

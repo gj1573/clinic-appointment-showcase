@@ -1,0 +1,73 @@
+package com.clinic.mapper;
+
+import com.clinic.model.Appointment;
+import com.clinic.model.SlotPeriod;
+import org.apache.ibatis.annotations.Arg;
+import org.apache.ibatis.annotations.ConstructorArgs;
+import org.apache.ibatis.annotations.Insert;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.ResultMap;
+import org.apache.ibatis.annotations.Results;
+import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
+
+import java.time.LocalDate;
+import java.util.List;
+
+public interface AppointmentMapper {
+    String APPOINTMENTS = """
+            SELECT a.id, a.patient_id, p.display_name AS patient_name, a.slot_id,
+                   doctor.name AS doctor_name, d.name AS department_name,
+                   s.service_date, s.period, a.status
+            FROM appointment a
+            JOIN patient_profile p ON p.id = a.patient_id
+            JOIN clinic_slot s ON s.id = a.slot_id
+            JOIN staff doctor ON doctor.id = s.doctor_id
+            JOIN department d ON d.id = doctor.department_id
+            """;
+
+    @Insert("""
+            INSERT INTO appointment (owner_user_id, patient_id, slot_id, status, request_id)
+            VALUES (#{ownerUserId}, #{patientId}, #{slotId}, 'BOOKED', #{requestId})
+            """)
+    void insert(@Param("ownerUserId") long ownerUserId, @Param("patientId") long patientId,
+                @Param("slotId") long slotId, @Param("requestId") String requestId);
+
+    @Select(APPOINTMENTS + " WHERE a.owner_user_id = #{ownerUserId} AND a.request_id = #{requestId}")
+    @Results(id = "appointment")
+    @ConstructorArgs({
+            @Arg(column = "id", javaType = long.class, id = true),
+            @Arg(column = "patient_id", javaType = long.class),
+            @Arg(column = "patient_name", javaType = String.class),
+            @Arg(column = "slot_id", javaType = long.class),
+            @Arg(column = "doctor_name", javaType = String.class),
+            @Arg(column = "department_name", javaType = String.class),
+            @Arg(column = "service_date", javaType = LocalDate.class),
+            @Arg(column = "period", javaType = SlotPeriod.class),
+            @Arg(column = "status", javaType = String.class)
+    })
+    Appointment findByRequest(@Param("ownerUserId") long ownerUserId, @Param("requestId") String requestId);
+
+    @Select(APPOINTMENTS + " WHERE a.owner_user_id = #{ownerUserId} ORDER BY a.created_at DESC, a.id DESC")
+    @ResultMap("appointment")
+    List<Appointment> listByOwner(long ownerUserId);
+
+    @Select(APPOINTMENTS + " WHERE a.id = #{id} AND a.owner_user_id = #{ownerUserId}")
+    @ResultMap("appointment")
+    Appointment findByOwner(@Param("id") long id, @Param("ownerUserId") long ownerUserId);
+
+    @Select(APPOINTMENTS + " WHERE a.id = #{id} AND s.doctor_id = #{doctorId}")
+    @ResultMap("appointment")
+    Appointment findByDoctor(@Param("id") long id, @Param("doctorId") long doctorId);
+
+    @Select(APPOINTMENTS + """
+            WHERE s.doctor_id = #{doctorId} AND s.service_date = #{date}
+              AND a.status IN ('BOOKED', 'SEEN')
+            ORDER BY s.period, a.id
+            """)
+    @ResultMap("appointment")
+    List<Appointment> listByDoctor(@Param("doctorId") long doctorId, @Param("date") LocalDate date);
+
+    @Update("UPDATE appointment SET status = #{status} WHERE id = #{id} AND status = 'BOOKED'")
+    int finishBooking(@Param("id") long id, @Param("status") String status);
+}

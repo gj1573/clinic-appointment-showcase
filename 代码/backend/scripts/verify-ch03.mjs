@@ -1,0 +1,267 @@
+import assert from 'node:assert/strict'
+import { execFileSync, spawn } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import { createServer, request } from 'node:http'
+import { once } from 'node:events'
+import { createInterface } from 'node:readline'
+import { setTimeout as delay } from 'node:timers/promises'
+
+const api = new URL(process.env.CLINIC_TEST_API || 'http://127.0.0.1:8091')
+const db = process.env.CLINIC_TEST_DB_NAME || 'clinic_appointment'
+const adminPassword = process.env.CLINIC_TEST_ADMIN_PASSWORD
+assert.ok(adminPassword, '请设置 CLINIC_TEST_ADMIN_PASSWORD')
+assert.match(db, /^[a-zA-Z0-9_]+$/)
+
+const mysqlArgs = [
+  '-h', process.env.CLINIC_TEST_DB_HOST || '127.0.0.1',
+  '-P', process.env.CLINIC_TEST_DB_PORT || '3306',
+  '-u', process.env.CLINIC_TEST_DB_USER || 'root',
+  '--default-character-set=utf8mb4', '--batch', '--skip-column-names', db
+]
+const fixture = randomUUID().slice(0, 8)
+const appointmentPath = '/api/user/appointments'
+
+function mysql(query) {
+  return execFileSync(process.env.CLINIC_TEST_MYSQL || 'mysql', [...mysqlArgs, '-e', query], {
+    encoding: 'utf8',
+    windowsHide: true
+  }).trim()
+}
+
+function httpCall(origin, path, token, body) {
+  const data = body === undefined ? null : JSON.stringify(body)
+  return new Promise((resolve, reject) => {
+    const req = request(new URL(path, origin), {
+      method: data === null ? 'GET' : 'POST',
+      agent: false,
+      headers: {
+        ...(token && { Authorization: 'Bearer ' + token }),
+        ...(data !== null && { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) })
+      }
+    }, response => {
+      response.setEncoding('utf8')
+      let payload = ''
+      response.on('data', chunk => { payload += chunk })
+      response.on('error', reject)
+      response.on('end', () => {
+        try {
+          resolve({ status: response.statusCode, ...JSON.parse(payload) })
+        } catch (error) {
+          reject(new Error('接口返回非 JSON，HTTP ' + response.statusCode, { cause: error }))
+        }
+      })
+    })
+    req.on('error', reject)
+    req.setTimeout(20000, () => req.destroy(new Error('HTTP 请求超时')))
+    req.end(data)
+  })
+}
+
+function call(path, token, body) {
+  return httpCall(api, path, token, body)
+}
+
+function ok(response) {
+  assert.equal(response.status, 200, JSON.stringify(response))
+  assert.equal(response.code, 1, JSON.stringify(response))
+  return response.data
+}
+
+function distribution(responses) {
+  const counts = {}
+  for (const { status } of responses) counts[status] = (counts[status] || 0) + 1
+  return counts
+}
+
+function snapshot(slotId) {
+  const result = mysql(`
+    SELECT s.capacity, s.remaining, COUNT(a.id), COUNT(a.active_patient_id)
+    FROM clinic_slot s LEFT JOIN appointment a ON a.slot_id = s.id
+    WHERE s.id = ${slotId} GROUP BY s.id;
+  `)
+  assert.ok(result, '测试排班未在指定数据库中找到')
+  const [capacity, remaining, rows, activeRows] = result.split('\t').map(Number)
+  return { capacity, remaining, rows, activeRows }
+}
+
+function report(name, slot, responses, expected, booked) {
+  const statuses = distribution(responses)
+  assert.deepEqual(statuses, expected, JSON.stringify(responses))
+  const ids = [...new Set(responses.filter(r => r.status === 200).map(r => ok(r).id))]
+  assert.equal(ids.length, booked)
+  const database = snapshot(slot.id)
+  assert.deepEqual(database, {
+    capacity: slot.capacity, remaining: slot.capacity - booked, rows: booked, activeRows: booked
+  })
+  console.log(JSON.stringify({
+    name, slotId: slot.id, startsAt: slot.startsAt, requests: responses.length,
+    statuses, appointmentIds: ids, ...database
+  }))
+  return ids
+}
+
+async function loseFirstResponse(token, payload) {
+  let upstreamResult
+  const proxy = createServer(async (req, res) => {
+    try {
+      const chunks = []
+      for await (const chunk of req) chunks.push(chunk)
+      upstreamResult = await call(req.url, token, JSON.parse(Buffer.concat(chunks).toString('utf8')))
+      res.destroy()
+    } catch (error) {
+      res.writeHead(502).end(JSON.stringify({ msg: error.message }))
+    }
+  }).listen(0, '127.0.0.1')
+  await once(proxy, 'listening')
+  try {
+    await assert.rejects(
+      httpCall(`http://127.0.0.1:${proxy.address().port}`, appointmentPath, token, payload),
+      { code: 'ECONNRESET' }
+    )
+    assert.ok(upstreamResult)
+    return upstreamResult
+  } finally {
+    await new Promise(resolve => proxy.close(resolve))
+  }
+}
+
+function startTogether(token, payloads) {
+  let start
+  const gate = new Promise(resolve => { start = resolve })
+  const responses = payloads.map(async payload => {
+    await gate
+    return call(appointmentPath, token, payload)
+  })
+  start()
+  return Promise.all(responses)
+}
+
+async function raceReplays(token, payload) {
+  // Hold the slot row so the requests pass the initial lookup before any insert can commit.
+  const locker = spawn(process.env.CLINIC_TEST_MYSQL || 'mysql', [...mysqlArgs, '--unbuffered'], {
+    windowsHide: true, stdio: ['pipe', 'pipe', 'inherit']
+  })
+  const lines = createInterface({ input: locker.stdout })
+  const closed = once(locker, 'close')
+  const ready = once(lines, 'line', { signal: AbortSignal.timeout(5000) })
+  locker.stdin.write(`START TRANSACTION;\nSELECT 'locked' FROM clinic_slot WHERE id = ${payload.slotId} FOR UPDATE;\n`)
+  let responses
+  let waiting = 0
+  try {
+    assert.deepEqual(await ready, ['locked'])
+    responses = startTogether(token, Array(10).fill(payload))
+    for (let attempt = 0; attempt < 30; attempt++) {
+      waiting = Number(mysql(`
+        SELECT COUNT(DISTINCT w.REQUESTING_ENGINE_TRANSACTION_ID)
+        FROM performance_schema.data_lock_waits w
+        JOIN performance_schema.data_locks l
+          ON l.ENGINE_LOCK_ID = w.REQUESTING_ENGINE_LOCK_ID AND l.ENGINE = w.ENGINE
+        WHERE l.OBJECT_SCHEMA = DATABASE() AND l.OBJECT_NAME = 'clinic_slot'
+          AND l.INDEX_NAME = 'PRIMARY' AND l.LOCK_DATA = '${payload.slotId}';
+      `))
+      if (waiting === 10) break
+      await delay(100)
+    }
+  } finally {
+    locker.stdin.end('ROLLBACK;\n')
+    const [exit] = await closed
+    assert.equal(exit, 0)
+  }
+  const result = await responses
+  assert.ok(waiting >= 2, '未观察到独立 MySQL 事务等待同一排班锁')
+  console.log(JSON.stringify({ name: 'C3 锁等待', slotId: payload.slotId, waitingTransactions: waiting }))
+  return result
+}
+
+const dateBase = Date.now() + 8 * 60 * 60 * 1000
+let dateOffset = 1
+async function publish(admin, doctor, capacity, period = 'AM') {
+  for (let attempts = 0; attempts < 366; attempts++) {
+    const date = new Date(dateBase + dateOffset++ * 86400000).toISOString().slice(0, 10)
+    const response = await call('/api/admin/slots', admin, { doctorId: doctor.id, date, period, capacity })
+    if (response.status === 409 && response.msg === '该医生同一时段已经发布') continue
+    const slot = ok(response)
+    assert.deepEqual(snapshot(slot.id), { capacity, remaining: capacity, rows: 0, activeRows: 0 })
+    return slot
+  }
+  throw new Error('未找到可发布的测试排班日期')
+}
+
+async function addPatient(token, suffix) {
+  return ok(await call('/api/user/patients', token, { displayName: `C3-${fixture}-${suffix}` })).id
+}
+
+const admin = ok(await call('/api/staff/login', null, { username: 'admin', password: adminPassword })).token
+const a = ok(await call('/api/user/login', null, { demoAccount: 'demo-a' })).token
+const b = ok(await call('/api/user/login', null, { demoAccount: 'demo-b' })).token
+const doctor = ok(await call('/api/admin/doctors', admin))[0]
+assert.ok(doctor)
+assert.equal((await call(appointmentPath)).status, 401)
+assert.equal((await call(appointmentPath, admin)).status, 403)
+const patientA = await addPatient(a, 'A')
+const anotherA = await addPatient(a, 'A2')
+const patientB = await addPatient(b, 'B')
+const book = (token, payload) => call(appointmentPath, token, payload)
+const newBooking = (patientId, slotId) => ({ patientId, slotId, requestId: randomUUID() })
+
+const c1 = await publish(admin, doctor, 1)
+const changedSlot = await publish(admin, doctor, 1)
+const original = newBooking(patientA, c1.id)
+const committed = await loseFirstResponse(a, original)
+assert.deepEqual(snapshot(c1.id), { capacity: 1, remaining: 0, rows: 1, activeRows: 1 })
+const replay = await book(a, original)
+assert.deepEqual(ok(replay), ok(committed))
+assert.equal(replay.data.status, 'BOOKED')
+assert.equal(replay.data.startsAt, c1.startsAt)
+const duplicate = await book(a, newBooking(patientA, c1.id))
+assert.equal(duplicate.msg, '该就诊人已有此排班的预约')
+const changePatient = await book(a, { ...original, patientId: anotherA })
+const changeSlot = await book(a, { ...original, slotId: changedSlot.id })
+assert.equal(changePatient.msg, '同一请求键不能用于不同的预约')
+assert.equal(changeSlot.msg, changePatient.msg)
+report('C1（首个 200 仅代理收到，客户端断开）', c1,
+  [committed, replay, duplicate, changePatient, changeSlot], { 200: 2, 409: 3 }, 1)
+assert.deepEqual(snapshot(changedSlot.id), { capacity: 1, remaining: 1, rows: 0, activeRows: 0 })
+
+const c2 = await publish(admin, doctor, 1, 'PM')
+const contenders = await Promise.all(Array.from({ length: 20 }, (_, index) => addPatient(a, 'R' + index)))
+assert.equal(new Set(contenders).size, 20)
+const c2Payloads = contenders.map(patientId => newBooking(patientId, c2.id))
+assert.equal(new Set(c2Payloads.map(payload => payload.requestId)).size, 20)
+const [c2Id] = report('C2', c2, await startTogether(a, c2Payloads), { 200: 1, 409: 19 }, 1)
+
+const foreign = await publish(admin, doctor, 1)
+report('C3 归属', foreign, [await book(a, newBooking(patientB, foreign.id))], { 404: 1 }, 0)
+
+const c3 = await publish(admin, doctor, 1)
+const c3Payload = newBooking(anotherA, c3.id)
+const [c3Id] = report('C3 同键并发', c3,
+  await raceReplays(a, c3Payload), { 200: 10 }, 1)
+
+const aRecords = ok(await call(appointmentPath, a))
+assert.deepEqual(aRecords.slice(0, 3).map(row => row.id), [c3Id, c2Id, replay.data.id])
+assert.ok(aRecords.every(row => row.patientId !== patientB))
+const bRecords = ok(await call(appointmentPath, b))
+assert.ok(bRecords.every(row => ![c3Id, c2Id, replay.data.id].includes(row.id)))
+const visible = ok(await call(`/api/user/slots?departmentId=${doctor.departmentId}&date=${c1.date}`, a))
+assert.equal(visible.find(slot => slot.id === c1.id)?.remaining, 0)
+
+let past
+for (let days = 1; days <= 366; days++) {
+  const date = new Date(dateBase - days * 86400000).toISOString().slice(0, 10)
+  const id = Number(mysql(`
+    INSERT INTO clinic_slot (doctor_id, service_date, period, capacity, remaining)
+    SELECT ${doctor.id}, '${date}', 'AM', 1, 1
+    WHERE NOT EXISTS (
+      SELECT 1 FROM clinic_slot WHERE doctor_id = ${doctor.id} AND service_date = '${date}' AND period = 'AM'
+    );
+    SELECT LAST_INSERT_ID();
+  `))
+  if (id) {
+    past = { id, capacity: 1, startsAt: date + 'T09:00:00+08:00' }
+    break
+  }
+}
+assert.ok(past, '未找到可创建已开始测试夹具的日期')
+report('补充：新挂已开始的排班', past, [await book(a, newBooking(patientA, past.id))], { 409: 1 }, 0)
+console.log(JSON.stringify({ fixture, mysql: mysql('SELECT VERSION()'), listOrder: [c3Id, c2Id, replay.data.id] }))

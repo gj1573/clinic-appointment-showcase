@@ -1,0 +1,50 @@
+const baseUrl = (import.meta.env.VITE_CLINIC_API_BASE || 'http://127.0.0.1:8091').replace(/\/+$/, '')
+
+async function request(path, { method = 'GET', body, token } = {}) {
+  const headers = { Accept: 'application/json' }
+  if (body !== undefined) headers['Content-Type'] = 'application/json'
+  if (token) headers.Authorization = 'Bearer ' + token
+
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), 10000)
+  try {
+    const response = await fetch(baseUrl + path, {
+      method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: controller.signal
+    })
+    const result = await response.json().catch(() => null)
+    if (response.ok && result?.code === 1) return result.data
+    const error = new Error(result?.msg || '服务暂时不可用，请重试')
+    error.status = response.status
+    throw error
+  } catch (error) {
+    if (controller.signal.aborted) throw new Error('请求超时，请重试')
+    if (error instanceof TypeError) throw new Error('无法连接门诊服务，请检查网络后重试')
+    throw error
+  } finally {
+    clearTimeout(timeout)
+  }
+}
+
+export function loginStaff(username, password) {
+  return request('/api/staff/login', { method: 'POST', body: { username, password } })
+}
+
+export function listDoctors(token) {
+  return request('/api/admin/doctors', { token })
+}
+
+export function listAdminSlots(token, date) {
+  return request('/api/admin/slots?date=' + encodeURIComponent(date), { token })
+}
+
+export function publishSlot(token, body) {
+  return request('/api/admin/slots', { method: 'POST', token, body })
+}
+
+export function listDoctorAppointments(token, date) {
+  return request('/api/doctor/appointments?date=' + encodeURIComponent(date), { token })
+}
+
+export function seeAppointment(token, id) {
+  return request(`/api/doctor/appointments/${id}/see`, { token, method: 'POST' })
+}
