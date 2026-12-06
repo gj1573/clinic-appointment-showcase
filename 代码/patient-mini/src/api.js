@@ -1,3 +1,4 @@
+// 微信小程序直接访问配置的后端。H5 走同源路径，由本地代理转发。
 let defaultBaseUrl = 'http://127.0.0.1:8091'
 // #ifdef H5
 defaultBaseUrl = ''
@@ -6,6 +7,7 @@ defaultBaseUrl = ''
 const baseUrl = (import.meta.env.VITE_CLINIC_API_BASE || defaultBaseUrl).replace(/\/+$/, '')
 export const demoEnabled = import.meta.env.VITE_CLINIC_DEMO === 'true'
 
+// 统一附带令牌并解析业务响应，保留 HTTP 状态供页面识别权限、冲突和拥塞。
 function request(path, { method = 'GET', data, token } = {}) {
   const header = { 'Content-Type': 'application/json' }
   if (token) header.Authorization = 'Bearer ' + token

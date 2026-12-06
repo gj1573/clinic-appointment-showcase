@@ -36,6 +36,7 @@ import { loginStaff } from './api'
 import SlotManager from './SlotManager.vue'
 import DoctorAppointments from './DoctorAppointments.vue'
 
+// 从员工登录响应读取角色，决定展示排班还是接诊页面。
 const staffHomes = {
   ADMIN: { title: '管理员工作台' },
   DOCTOR: { title: '医生工作台' }
@@ -52,6 +53,7 @@ export default {
     }
   },
   methods: {
+    // 登录态只保存在这个根组件，接口返回登录失效时可统一退出。
     async signIn() {
       if (this.pending) return
       this.error = ''

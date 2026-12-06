@@ -19,6 +19,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 
+/** 处理排班发布和不同角色的排班查询，以医院时钟判断时段有没有开始。 */
 @Service
 public class ClinicSlotService {
     private final ClinicSlotMapper slots;
@@ -55,6 +56,7 @@ public class ClinicSlotService {
             throw new ApiException(HttpStatus.CONFLICT, "该时段已开始");
         }
         try {
+            // 医生、日期和时段组成唯一键，由数据库裁定两个并发发布请求。
             slots.insert(doctorId, date, period, capacity);
         } catch (DuplicateKeyException exception) {
             throw new ApiException(HttpStatus.CONFLICT, "该医生同一时段已经发布");
@@ -71,6 +73,7 @@ public class ClinicSlotService {
             throw new ApiException(HttpStatus.BAD_REQUEST, "科室 ID 须为正整数");
         }
         List<ClinicSlot> schedule = slots.listByDepartment(departmentId, ClinicDate.parse(date));
+        // 患者端只展示未开始的排班。余号为零的排班仍会返回，便于页面展示约满状态。
         Instant now = clock.instant();
         return schedule.stream().filter(slot -> slot.startsAt().toInstant().isAfter(now)).toList();
     }

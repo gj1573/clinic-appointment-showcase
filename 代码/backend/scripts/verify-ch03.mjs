@@ -6,6 +6,7 @@ import { once } from 'node:events'
 import { createInterface } from 'node:readline'
 import { setTimeout as delay } from 'node:timers/promises'
 
+// 默认验证挂号正确性。设置第二个 API 地址后，用相同数据库比较 Redis 准入前后。
 const api = new URL(process.env.CLINIC_TEST_API || 'http://127.0.0.1:8091')
 const db = process.env.CLINIC_TEST_DB_NAME || 'clinic_appointment'
 const adminPassword = process.env.CLINIC_TEST_ADMIN_PASSWORD
@@ -73,6 +74,7 @@ function distribution(responses) {
   return counts
 }
 
+// 直接读数据库核对余号与有效预约数，避免只根据 HTTP 成功响应判断。
 function snapshot(slotId) {
   const result = mysql(`
     SELECT s.capacity, s.remaining, COUNT(a.id), COUNT(a.active_patient_id)
@@ -100,6 +102,7 @@ function report(name, slot, responses, expected, booked) {
   return ids
 }
 
+// 代理先让后端完成挂号，再断开下游响应，模拟客户端结果未知后用原键重试。
 async function loseFirstResponse(token, payload) {
   let upstreamResult
   const proxy = createServer(async (req, res) => {
@@ -136,6 +139,7 @@ function startTogether(token, payloads) {
   return Promise.all(responses)
 }
 
+// 用独立 MySQL 连接暂时锁住排班，让并发请求进入可观测的等待状态。
 async function withLockedSlot(slotId, run) {
   const locker = spawn(process.env.CLINIC_TEST_MYSQL || 'mysql', [...mysqlArgs, '--unbuffered'], {
     windowsHide: true, stdio: ['pipe', 'pipe', 'inherit']
@@ -213,7 +217,7 @@ const patientB = await addPatient(b, 'B')
 const book = (token, payload) => call(appointmentPath, token, payload)
 const newBooking = (patientId, slotId) => ({ patientId, slotId, requestId: randomUUID() })
 
-// The two services use the same isolated MySQL database and independent HTTP endpoints.
+// 两个后端进程共用隔离 MySQL，分别通过不同的 HTTP 地址访问。
 async function compareAdmission(otherEndpoint) {
   const gated = new URL(otherEndpoint)
   assert.notEqual(gated.origin, api.origin)
@@ -223,6 +227,7 @@ async function compareAdmission(otherEndpoint) {
     const warmup = await publish(admin, doctor, 1)
     ok(await httpCall(endpoint, appointmentPath, token, newBooking(patientA, warmup.id)))
     const slot = await publish(admin, doctor, 1)
+    // 另一条排班用于测量连接池被热点请求占据时，对正常挂号的影响。
     const coldSlot = await publish(admin, doctor, 1)
     const payloads = contenderIds.map(patientId => newBooking(patientId, slot.id))
     let batch
@@ -237,7 +242,7 @@ async function compareAdmission(otherEndpoint) {
         return { ...response, payload, arrived, elapsed: arrived - started }
       }
       batch = Promise.all(payloads.map(measure))
-      batch.catch(() => {}) // The promise is awaited after the blocking transaction is released.
+      batch.catch(() => {}) // 先登记拒绝处理器，锁释放后 await batch 仍会抛出失败。
       const started = performance.now()
       do {
         await delay(50)

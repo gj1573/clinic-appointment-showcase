@@ -1,3 +1,4 @@
+// 通过本地隔离 API 准备上午待接诊、下午仍有号的演示数据。
 const date = process.argv[2]
 const api = process.env.CLINIC_TEST_API
 const password = process.env.CLINIC_TEST_ADMIN_PASSWORD
@@ -53,6 +54,7 @@ const { token: patientA } = await request('/api/user/login', '', { demoAccount: 
 const { token: patientB } = await request('/api/user/login', '', { demoAccount: 'demo-b' })
 await ensurePatient(patientA, '演示小禾')
 const patient = await ensurePatient(patientB, '演示小雨')
+// 从日期派生固定请求键，重复运行同一天的演示会取回同一笔预约。
 const requestId = 'b5e00000-0000-4000-8000-' + date.replaceAll('-', '').padStart(12, '0')
 const booking = await request('/api/user/appointments', patientB, {
   patientId: patient.id, slotId: morning.id, requestId

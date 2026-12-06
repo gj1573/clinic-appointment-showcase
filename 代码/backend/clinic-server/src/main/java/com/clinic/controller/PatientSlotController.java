@@ -13,6 +13,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
 
+/** 为患者的选号页面提供科室选项和指定科室、日期下的排班。 */
 @RestController
 @RequestMapping("/api/user")
 @RequireRole(Identity.Role.PATIENT)

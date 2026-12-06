@@ -44,6 +44,7 @@
 import { listDoctorAppointments, seeAppointment } from './api'
 import { hospitalDate } from './hospitalDate'
 
+// 按医院日期查看当前医生的名单，并把接诊结果刷新到界面。
 export default {
   props: { token: { type: String, required: true } },
   data() {
@@ -71,6 +72,7 @@ export default {
       this.load()
     },
     async load() {
+      // 切换日期或销毁组件会使旧查询失效，避免慢响应覆盖新名单。
       const request = ++this.requestVersion
       this.loading = !!this.date
       this.listError = ''
@@ -87,6 +89,7 @@ export default {
         if (request === this.requestVersion) this.loading = false
       }
     },
+    // 接诊后再次查询服务端。当前名单日期改变时，旧操作的响应不会更新新名单。
     async see(appointment) {
       if (this.pendingId !== null || this.loading) return
       const request = this.requestVersion

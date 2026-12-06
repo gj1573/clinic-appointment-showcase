@@ -22,6 +22,8 @@
 
 ## 源码与文档
 
+第一次读代码，可以跟着一次患者挂号走。先看[患者页面](代码/patient-mini/src/pages/patients/index.vue)里的 `submitBooking` 如何生成请求键，再读[预约入口](代码/backend/clinic-server/src/main/java/com/clinic/controller/AppointmentController.java)如何取得当前账号。随后沿着[预约服务](代码/backend/clinic-server/src/main/java/com/clinic/service/AppointmentService.java)读到[排班 SQL](代码/backend/clinic-server/src/main/java/com/clinic/mapper/ClinicSlotMapper.java)和[预约表约束](代码/backend/sql/03-appointment.sql)。理解扣号事务后，再看 [Redis 准入](代码/backend/clinic-server/src/main/java/com/clinic/service/BookingAdmission.java)和[并发验证脚本](代码/backend/scripts/verify-ch03.mjs)。
+
 | 入口 | 内容 |
 | --- | --- |
 | [Java 后端](代码/backend) | 鉴权、排班与预约服务、MyBatis Mapper、SQL 迁移和回归脚本 |

@@ -8,6 +8,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 
+/** 患者与员工的公开登录入口。前者接收微信 code 或演示账号，后者接收工号和口令。 */
 @RestController
 public class LoginController {
     private final IdentityService identities;

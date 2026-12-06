@@ -1,3 +1,4 @@
+# 构建产物、IDE 本地状态和含私密配置的环境文件都留在开发机。
 **/target/
 **/node_modules/
 **/dist/

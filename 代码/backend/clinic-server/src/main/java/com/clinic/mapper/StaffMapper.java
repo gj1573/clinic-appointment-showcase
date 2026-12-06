@@ -13,6 +13,7 @@ import org.apache.ibatis.annotations.Select;
 
 import java.util.List;
 
+/** 查询医生及其科室、读取员工登录信息，并保存演示员工。 */
 public interface StaffMapper {
     String DOCTORS = """
             SELECT s.id, s.name, d.id AS department_id, d.name AS department_name
@@ -34,6 +35,7 @@ public interface StaffMapper {
     @ResultMap("doctor")
     Doctor findDoctor(long id);
 
+    // 查询结果仅供服务端校验口令，登录响应由 IdentityService 单独组装。
     @Select("SELECT id, password_hash, role, name, demo_account FROM staff WHERE username = #{username}")
     @ConstructorArgs({
             @Arg(column = "id", javaType = long.class, id = true),
@@ -44,6 +46,7 @@ public interface StaffMapper {
     })
     StaffAccount findByUsername(String username);
 
+    // 初始化演示账号时允许重复启动，已存在工号沿用原账号信息。
     @Insert("""
             INSERT INTO staff (username, password_hash, role, name, department_id, demo_account)
             VALUES (#{username}, #{passwordHash}, #{role}, #{name},

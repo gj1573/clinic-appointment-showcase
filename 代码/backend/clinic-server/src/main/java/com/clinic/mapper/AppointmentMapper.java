@@ -14,6 +14,7 @@ import org.apache.ibatis.annotations.Update;
 import java.time.LocalDate;
 import java.util.List;
 
+/** 预约 SQL。联表查询为患者和医生页面提供姓名、科室及时段。 */
 public interface AppointmentMapper {
     String APPOINTMENTS = """
             SELECT a.id, a.patient_id, p.display_name AS patient_name, a.slot_id,
@@ -33,6 +34,7 @@ public interface AppointmentMapper {
     void insert(@Param("ownerUserId") long ownerUserId, @Param("patientId") long patientId,
                 @Param("slotId") long slotId, @Param("requestId") String requestId);
 
+    // 按账号和请求键取回预约，和数据库的幂等唯一索引对应。
     @Select(APPOINTMENTS + " WHERE a.owner_user_id = #{ownerUserId} AND a.request_id = #{requestId}")
     @Results(id = "appointment")
     @ConstructorArgs({
@@ -52,10 +54,12 @@ public interface AppointmentMapper {
     @ResultMap("appointment")
     List<Appointment> listByOwner(long ownerUserId);
 
+    // 把患者归属放进 SQL，避免根据预约 ID 读到别人的记录。
     @Select(APPOINTMENTS + " WHERE a.id = #{id} AND a.owner_user_id = #{ownerUserId}")
     @ResultMap("appointment")
     Appointment findByOwner(@Param("id") long id, @Param("ownerUserId") long ownerUserId);
 
+    // 医生归属来自预约对应的排班。
     @Select(APPOINTMENTS + " WHERE a.id = #{id} AND s.doctor_id = #{doctorId}")
     @ResultMap("appointment")
     Appointment findByDoctor(@Param("id") long id, @Param("doctorId") long doctorId);
@@ -68,6 +72,7 @@ public interface AppointmentMapper {
     @ResultMap("appointment")
     List<Appointment> listByDoctor(@Param("doctorId") long doctorId, @Param("date") LocalDate date);
 
+    // 只有已预约状态能进入终态，受影响行数用于判断本次是否完成转换。
     @Update("UPDATE appointment SET status = #{status} WHERE id = #{id} AND status = 'BOOKED'")
     int finishBooking(@Param("id") long id, @Param("status") String status);
 }

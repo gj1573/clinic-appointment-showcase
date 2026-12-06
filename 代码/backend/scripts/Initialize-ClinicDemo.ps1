@@ -1,3 +1,4 @@
+# 按顺序初始化隔离演示库。库名格式限制在课程演示库前缀。
 [CmdletBinding()]
 param(
     [ValidatePattern('^clinic_ch0[45]_[a-zA-Z0-9_]+$')]
@@ -13,6 +14,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $sqlDirectory = Join-Path $PSScriptRoot '../sql'
 $files = @('01-init.sql', '02-clinic-slot.sql', '03-appointment.sql')
+# 只改初始化脚本的库名，随后在同一个 mysql 会话依次执行排班和预约脚本。
 $sql = foreach ($file in $files) {
     $contents = Get-Content -LiteralPath (Join-Path $sqlDirectory $file) -Raw -Encoding utf8
     if ($file -eq '01-init.sql') {
@@ -23,6 +25,7 @@ $sql = foreach ($file in $files) {
 }
 
 $mysqlArgs = @('--protocol=TCP', '--host=127.0.0.1', "--port=$Port", "--user=$User", '--default-character-set=utf8mb4', '--batch')
+# 口令只在执行期间放进进程环境，并在 finally 中恢复原值。
 $previousPassword = $env:MYSQL_PWD
 try {
     if ($PromptForPassword) {

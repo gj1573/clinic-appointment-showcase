@@ -28,6 +28,7 @@
 <label>演示医生<select id="doctor-id"><option value="0">林医生</option><option value="1">陈医生</option></select></label>
 <label>排班日期<input id="doctor-date" type="date" value="2030-05-20"></label><div id="queue"></div></article></section></main>
 <script>
+// 以下状态由离线原型在内存中管理，用于在三个角色之间演示同一笔预约。
 const el = id => document.getElementById(id);
 const doctors = [{name:'林医生',dept:'内科'},{name:'陈医生',dept:'外科'}];
 const people = ['小禾'];
@@ -56,6 +57,7 @@ function row(list, label, action, run, disabled=false) {
   list.append(item);
 }
 function empty(list, value) { if (!list.childElementCount) list.textContent = value; }
+// 根据当前演示时间、角色筛选和预约状态重新渲染。操作按钮会重新绑定到对应数据。
 function render() {
   for (const id of ['available','my-list','slots','queue']) el(id).replaceChildren();
   for (const s of slots) {

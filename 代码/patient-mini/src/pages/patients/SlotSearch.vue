@@ -48,9 +48,10 @@
 import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { listDepartments, listPatientSlots } from '../../api'
 
+// 筛选和展示由本组件处理，选择排班或登录失效时通知父页面。
 const props = defineProps({ token: { type: String, required: true }, visible: Boolean })
 const emit = defineEmits(['expired', 'select'])
-// Shanghai is UTC+08:00 for current clinic dates, regardless of device timezone.
+// 将当前时间换算为上海当地日期，设备处于其他时区时也能得到正确的默认日期。
 const date = ref(new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10))
 const departments = ref([])
 const departmentIndex = ref(0)
@@ -59,11 +60,13 @@ const departmentsLoading = ref(true)
 const departmentsError = ref('')
 const loading = ref(false)
 const slotsError = ref('')
+// 递增请求序号，只有最新一次科室或日期查询能写回列表。
 let slotRequest = 0
 let active = true
 
 onMounted(loadDepartments)
 onUnmounted(() => { active = false })
+// 从确认或预约返回选号时重新查询余号。
 watch(() => props.visible, visible => {
   if (visible && departments.value.length) loadSlots()
 })

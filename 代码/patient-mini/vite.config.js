@@ -1,13 +1,14 @@
 import { defineConfig, loadEnv } from 'vite'
 import uni from '@dcloudio/vite-plugin-uni'
 
+// uni 插件处理跨端构建。dev 和 preview 共用 H5 的 API 转发规则。
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), 'CLINIC_')
   const proxy = {
     '/api': {
       target: env.CLINIC_DEV_API_TARGET || 'http://127.0.0.1:8091',
       configure(serverProxy) {
-        // The browser calls the local H5 proxy on its own origin.
+        // 浏览器请求本地同源代理，转发给后端时去掉浏览器的 Origin。
         serverProxy.on('proxyReq', request => request.removeHeader('origin'))
       }
     }

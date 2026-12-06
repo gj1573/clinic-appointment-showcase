@@ -20,6 +20,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
 
+/** 管理员排班接口。提供医生选项、按日期查排班，以及发布排班。 */
 @RestController
 @RequestMapping("/api/admin")
 @RequireRole(Identity.Role.ADMIN)
@@ -47,6 +48,7 @@ public class AdminSlotController {
         return Result.success(slots.listAdminSlots(date));
     }
 
+    // 先检查原始 JSON 数值类型和范围，再交给 Service 校验业务规则。
     private static long positiveInteger(JsonNode value, long maximum, String message) {
         if (value != null && value.isIntegralNumber() && value.canConvertToLong()) {
             long number = value.longValue();

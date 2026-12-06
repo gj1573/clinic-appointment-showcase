@@ -1,4 +1,5 @@
 <script>
+// uni-app 根组件容纳全局样式，具体页面入口在 pages.json 配置。
 export default {}
 </script>
 

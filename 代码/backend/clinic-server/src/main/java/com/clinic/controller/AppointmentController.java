@@ -22,6 +22,7 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.List;
 import java.util.UUID;
 
+/** 患者预约入口。当前账号来自鉴权拦截器，就诊人归属和号源由服务层校验。 */
 @RestController
 @RequestMapping("/api/user/appointments")
 @RequireRole(Identity.Role.PATIENT)
@@ -58,13 +59,14 @@ public class AppointmentController {
         throw new ApiException(HttpStatus.BAD_REQUEST, message);
     }
 
+    // 将 UUID 统一成标准字符串，让同一个请求键始终能用相同的数据库键查找。
     private static String requestId(String value) {
         if (value != null && value.length() == 36) {
             try {
                 String canonical = UUID.fromString(value).toString();
                 if (canonical.equalsIgnoreCase(value)) return canonical;
             } catch (IllegalArgumentException ignored) {
-                // Reject malformed UUIDs.
+                // 解析失败时统一使用下方的参数错误响应。
             }
         }
         throw new ApiException(HttpStatus.BAD_REQUEST, "请求键须为有效的 UUID");

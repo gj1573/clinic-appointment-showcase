@@ -15,6 +15,7 @@ import java.net.URI;
 import java.time.Duration;
 import java.util.Map;
 
+/** 服务端用小程序的一次性登录 code 向微信换取 openid，再交给本地账号服务。 */
 @Component
 public class WeChatSessionClient {
     private final AuthProperties properties;
@@ -36,6 +37,7 @@ public class WeChatSessionClient {
                 .queryParam("js_code", "{code}").queryParam("grant_type", "authorization_code")
                 .encode().buildAndExpand(Map.of("appid", properties.wechatAppId(),
                         "secret", properties.wechatSecret(), "code", code)).toUri();
+        // 只映射登录所需的 openid 和错误码，微信返回的会话密钥不进入本地业务令牌。
         Session session;
         try {
             String body = http.getForObject(uri, String.class);

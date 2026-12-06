@@ -10,6 +10,7 @@ import 'element-ui/lib/theme-chalk/form-item.css'
 import 'element-ui/lib/theme-chalk/input.css'
 import App from './App.vue'
 
+// 按需注册工作台使用的 Element UI 组件，然后挂载根组件。
 Vue.use(Button)
 Vue.use(Form)
 Vue.use(FormItem)

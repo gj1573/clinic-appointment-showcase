@@ -118,6 +118,7 @@ import { newRequestId } from '../../requestId'
 import AppointmentList from './AppointmentList.vue'
 import SlotSearch from './SlotSearch.vue'
 
+// 患者端页面管理登录态与选号、确认、档案、预约的切换。列表的查询逻辑由子组件维护。
 const TOKEN_KEY = 'clinic-patient-token'
 const token = ref('')
 const section = ref('slots')
@@ -136,7 +137,9 @@ const submitting = ref(false)
 const bookingError = ref('')
 const bookingNotice = ref('')
 const slotNotice = ref('')
+// 同一排班和就诊人的未决提交共用一个请求键，换人或换排班会使用另一项。
 const pendingBookings = new Map()
+// 退出时递增版本号，让旧账号尚未返回的异步请求失效。
 let sessionVersion = 0
 
 onLoad(() => {
@@ -187,6 +190,7 @@ function choosePatient(event) {
   bookingError.value = ''
 }
 
+// 新增档案是确认挂号的中间步骤，保存后带着新档案回到当前排班。
 function addForBooking() {
   addingForBooking.value = true
   error.value = ''
@@ -199,6 +203,7 @@ function backToConfirmation() {
   section.value = 'confirm'
 }
 
+// 先保存本次请求键再发送。服务器可能在客户端拿到结果之前完成扣号。
 async function submitBooking() {
   if (submitting.value || patientIndex.value < 0 || !selectedSlot.value) return
   const requestSession = sessionVersion
@@ -219,6 +224,7 @@ async function submitBooking() {
     section.value = 'appointments'
   } catch (failure) {
     if (requestSession !== sessionVersion) return
+    // 确定性失败或冲突会结束待重试状态。网络异常和 503 保留原请求键。
     if ([400, 403, 404, 409].includes(failure.status)) pendingBookings.delete(key)
     if (failure.status === 401) signOut(failure.message)
     else if (failure.status === 409) showSlots(failure.message)
@@ -228,6 +234,7 @@ async function submitBooking() {
   }
 }
 
+// 真机用 uni.login 获取微信 code，本地演示用虚构账号，二者都换取项目自己的令牌。
 async function signIn(demoAccount) {
   if (pendingLogin.value) return
   pendingLogin.value = demoAccount || 'wechat'

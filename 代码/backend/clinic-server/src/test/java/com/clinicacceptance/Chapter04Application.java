@@ -15,6 +15,7 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 
+/** 回归专用启动入口。用外部时钟文件模拟开诊前后，便于复现取消与接诊的边界。 */
 @Configuration(proxyBeanMethods = false)
 public class Chapter04Application {
     public static void main(String[] args) {
@@ -24,6 +25,7 @@ public class Chapter04Application {
     @Bean
     @Primary
     Clock acceptanceClock() {
+        // 作为首选 Clock 注入业务服务。每次读取文件，验收可在进程运行时切换医院时间。
         return new FileClock(Path.of(System.getenv("CLINIC_TEST_CLOCK_FILE")), SlotPeriod.HOSPITAL_ZONE);
     }
 

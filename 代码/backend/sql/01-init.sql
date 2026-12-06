@@ -1,3 +1,4 @@
+-- 先建立账号、就诊人、科室和员工表。重复执行可保留现有数据。
 CREATE DATABASE IF NOT EXISTS clinic_appointment
     CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 USE clinic_appointment;
@@ -7,6 +8,7 @@ CREATE TABLE IF NOT EXISTS user_account (
     openid VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin NOT NULL UNIQUE
 ) ENGINE=InnoDB;
 
+-- 同一登录账号可有多个就诊人。列表按归属账号查找。
 CREATE TABLE IF NOT EXISTS patient_profile (
     id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
     owner_user_id BIGINT NOT NULL,
@@ -20,6 +22,7 @@ CREATE TABLE IF NOT EXISTS department (
     name VARCHAR(40) NOT NULL UNIQUE
 ) ENGINE=InnoDB;
 
+-- 工号唯一，口令保存哈希。医生必须归属科室，管理员的科室可空。
 CREATE TABLE IF NOT EXISTS staff (
     id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
     username VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL UNIQUE,
@@ -32,5 +35,6 @@ CREATE TABLE IF NOT EXISTS staff (
     CONSTRAINT chk_doctor_department CHECK (role <> 'DOCTOR' OR department_id IS NOT NULL)
 ) ENGINE=InnoDB;
 
+-- 为演示和隔离回归提供可以重复初始化的科室。
 INSERT INTO department (name) VALUES ('内科'), ('外科')
 ON DUPLICATE KEY UPDATE name = department.name;

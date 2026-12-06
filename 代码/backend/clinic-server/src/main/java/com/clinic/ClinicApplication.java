@@ -4,6 +4,7 @@ import org.mybatis.spring.annotation.MapperScan;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 
+/** 后端的 Spring Boot 启动入口。启动后发现 com.clinic 下的组件，并注册 MyBatis Mapper。 */
 @SpringBootApplication
 @MapperScan("com.clinic.mapper")
 public class ClinicApplication {

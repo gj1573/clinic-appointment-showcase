@@ -14,6 +14,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Date;
 
+/** 签发并验证本项目的 JWT。令牌包含主体 ID、角色、演示标记与有效期。 */
 @Component
 public class JwtTokens {
     private static final String ISSUER = "clinic-appointment";
@@ -34,6 +35,7 @@ public class JwtTokens {
     }
 
     public String issue(Identity identity, boolean demo) {
+        // 令牌使用系统时间。测试开诊时推进医院时钟不会改变会话的有效期。
         Instant now = Instant.now();
         return Jwts.builder().issuer(ISSUER).subject(Long.toString(identity.id()))
                 .claim("role", identity.role().name()).claim("demo", demo).issuedAt(Date.from(now))
@@ -42,6 +44,7 @@ public class JwtTokens {
 
     public Identity read(String token) {
         try {
+            // JWT 解析器校验签名、签发方和有效期，随后补充校验身份字段及演示开关。
             var claims = parser.parseSignedClaims(token).getPayload();
             long id = Long.parseLong(claims.getSubject());
             String role = claims.get("role", String.class);

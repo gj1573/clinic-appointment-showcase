@@ -10,6 +10,7 @@ import org.springframework.web.servlet.HandlerInterceptor;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 
+/** 在调用 Controller 之前校验业务令牌及角色，并把可信身份写入当前请求。 */
 @Component
 public class AuthInterceptor implements HandlerInterceptor {
     public static final String CURRENT_IDENTITY = "clinic.currentIdentity";
@@ -25,6 +26,7 @@ public class AuthInterceptor implements HandlerInterceptor {
         if (!(handler instanceof HandlerMethod method)) {
             return true;
         }
+        // 先读方法上的角色要求，再回退到类级别。登录方法没有角色注解，因此可直接调用。
         RequireRole rule = method.getMethodAnnotation(RequireRole.class);
         if (rule == null) {
             rule = method.getBeanType().getAnnotation(RequireRole.class);
@@ -41,6 +43,7 @@ public class AuthInterceptor implements HandlerInterceptor {
         if (identity.role() != rule.value()) {
             throw new ApiException(HttpStatus.FORBIDDEN, "当前账号无权访问");
         }
+        // Controller 通过 @RequestAttribute 读取身份，请求体和查询参数中的账号 ID 无法覆盖它。
         request.setAttribute(CURRENT_IDENTITY, identity);
         return true;
     }

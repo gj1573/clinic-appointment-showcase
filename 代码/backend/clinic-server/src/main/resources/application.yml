@@ -1,13 +1,16 @@
+# 默认仅在本机回环地址监听，端口可按启动环境覆盖。
 server:
   port: ${CLINIC_PORT:8091}
   address: ${CLINIC_BIND_ADDRESS:127.0.0.1}
 spring:
+  # MySQL 持久化预约与余号。业务日期和开始时间按上海时区计算。
   datasource:
     url: ${CLINIC_DB_URL:jdbc:mysql://127.0.0.1:3306/clinic_appointment?connectionTimeZone=Asia%2FShanghai}
     username: ${CLINIC_DB_USER}
     password: ${CLINIC_DB_PASSWORD:}
   jackson:
     time-zone: Asia/Shanghai
+  # 较短的连接和命令超时用于快速回退到 MySQL。
   redis:
     host: ${CLINIC_REDIS_HOST:127.0.0.1}
     port: ${CLINIC_REDIS_PORT:6379}
@@ -22,9 +25,11 @@ logging:
     org.springframework.web.client.RestTemplate: INFO
     org.springframework.web.servlet.mvc.method.annotation: INFO
 clinic:
+  # 上限为 0 表示关闭 Redis 准入。同一数据库的实例需要共享键前缀。
   booking:
     redis-limit: ${CLINIC_BOOKING_REDIS_LIMIT:0}
     redis-key-prefix: ${CLINIC_BOOKING_REDIS_KEY_PREFIX:clinic:booking:leases}
+  # 令牌密钥与微信凭证由环境变量提供。演示身份默认关闭。
   auth:
     secret: ${CLINIC_JWT_SECRET}
     demo-enabled: ${CLINIC_DEMO_ENABLED:false}

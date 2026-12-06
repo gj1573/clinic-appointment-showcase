@@ -16,6 +16,7 @@ import org.springframework.stereotype.Service;
 import java.nio.charset.StandardCharsets;
 import java.util.Set;
 
+/** 连接外部身份和本地账号，并按不同角色签发业务令牌。 */
 @Service
 public class IdentityService {
     private static final Set<String> DEMO_ACCOUNTS = Set.of("demo-a", "demo-b");
@@ -50,6 +51,7 @@ public class IdentityService {
             if (!DEMO_ACCOUNTS.contains(demoAccount)) {
                 throw new ApiException(HttpStatus.BAD_REQUEST, "请选择有效的演示账号");
             }
+            // 演示账号采用独立前缀，和微信 openid 的取值范围隔离。
             openid = "demo:" + demoAccount;
         } else {
             if (code.isBlank() || code.length() > 256) {
@@ -71,6 +73,7 @@ public class IdentityService {
             throw invalidCredentials();
         }
         StaffAccount account = staff.findByUsername(username);
+        // 查不到工号时也做一次 BCrypt 校验，让不存在工号和口令错误走相近的耗时与提示。
         String hash = account == null ? unknownAccountHash : account.passwordHash();
         if (!passwords.matches(password, hash) || account == null
                 || (account.demoAccount() && !properties.demoEnabled())) {

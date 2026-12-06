@@ -105,12 +105,14 @@ function report(name, slot, before, responses, ids) {
   return final
 }
 
+// 通过替换时钟文件推进医院时间，精确验证开始前和开始时刻。
 function setClock(date, time) {
   const temporary = clockFile + '.' + fixture
   writeFileSync(temporary, `${date}T${time}+08:00\n`, 'utf8')
   renameSync(temporary, clockFile)
 }
 
+// 独立连接持有行锁，通过控制释放顺序复现两个动作的竞争。
 async function locked(table, id, work) {
   const locker = spawn(mysqlExe, [...mysqlArgs, '--unbuffered'], {
     windowsHide: true, stdio: ['pipe', 'pipe', 'inherit']
@@ -206,6 +208,7 @@ const booked = expect(await post(patientPath, a, original), 200)
 const d1Before = snapshot(d1)
 assert.equal(d1Before.remaining, 0)
 const sequential = [await cancel(a, booked.id), await cancel(a, booked.id)]
+// 重复取消后对照数据库余号，确保只有一次回补。
 const retries = await Promise.all(Array.from({ length: 8 }, () => cancel(a, booked.id)))
 const replay = await post(patientPath, a, original)
 for (const response of [...sequential, ...retries, replay]) terminal(response, booked, 'CANCELLED')
@@ -304,9 +307,9 @@ expect(tooLateToSee, 409)
 const d3Next = report('D3 隔日首次接诊', nextDay, { remaining: 0 }, [tooLateToSee], [late.id])
 assert.deepEqual([d3Next.booked, d3Next.remaining], [1, 0])
 
-// Use an independent AM appointment so both sides of the 09:00 boundary are exact.
 const atNineDate = nextDate()
 setClock(atNineDate, '08:59:59')
+// 使用单独的预约检查开诊瞬间，覆盖取消截止和接诊起点。
 const atNine = await publish(atNineDate)
 const nine = await book(atNine)
 const nineBefore = snapshot(atNine)
@@ -352,7 +355,7 @@ for (const winner of ['CANCELLED', 'SEEN']) {
   })
 }
 
-// An independent writer that holds only the appointment row forces the conditional UPDATE to match zero.
+// 独立事务只锁预约行并先修改状态，使业务事务的条件 UPDATE 命中 0 行。
 const changedDate = nextDate()
 setClock(changedDate, '08:59:59')
 const changedSlot = await publish(changedDate)

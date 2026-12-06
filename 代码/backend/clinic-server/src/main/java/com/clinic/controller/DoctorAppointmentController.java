@@ -16,6 +16,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
 
+/** 医生接诊入口。以登录医生 ID 查询指定日期的名单，接诊操作限定在开诊当天。 */
 @RestController
 @RequestMapping("/api/doctor/appointments")
 @RequireRole(Identity.Role.DOCTOR)

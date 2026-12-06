@@ -35,6 +35,7 @@
 import { onMounted, onUnmounted, ref } from 'vue'
 import { cancelAppointment, listAppointments } from '../../api'
 
+// 查询当前账号的预约、展示业务状态，并发起取消。
 const props = defineProps({ token: { type: String, required: true } })
 const emit = defineEmits(['expired', 'cancel-start'])
 const appointments = ref([])
@@ -44,6 +45,7 @@ const actionError = ref('')
 const notice = ref('')
 const busyId = ref(null)
 const statusLabel = { BOOKED: '已预约', CANCELLED: '已取消', SEEN: '已接诊' }
+// 组件卸载后忽略尚未返回的查询和取消回调。
 let active = true
 
 onMounted(refresh)
@@ -64,6 +66,7 @@ async function refresh() {
   }
 }
 
+// 用 busyId 阻止重复打开确认框或重复提交。
 function confirmCancel(appointment) {
   if (busyId.value !== null || loading.value) return
   busyId.value = appointment.id
@@ -97,7 +100,7 @@ async function submitCancellation(id) {
     }
     actionError.value = failure.message
   } finally {
-    // Refresh after an ambiguous timeout or conflict as well as a successful response.
+    // 成功、超时或状态冲突后都刷新列表，从服务端确认预约的最新状态。
     if (active && busyId.value === id) {
       await refresh()
       busyId.value = null

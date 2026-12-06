@@ -16,6 +16,7 @@ import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.util.List;
 
+/** 排班 SQL。创建、取消和接诊共用按排班主键加行锁的入口。 */
 public interface ClinicSlotMapper {
     String SLOTS = """
             SELECT s.id, s.doctor_id, doctor.name AS doctor_name, d.id AS department_id,
@@ -33,9 +34,11 @@ public interface ClinicSlotMapper {
     void insert(@Param("doctorId") long doctorId, @Param("date") LocalDate date,
                 @Param("period") SlotPeriod period, @Param("capacity") int capacity);
 
+    // 必须在事务中调用，排班行锁持续到事务提交或回滚。
     @Select("SELECT id FROM clinic_slot WHERE id = #{slotId} FOR UPDATE")
     Long lockById(long slotId);
 
+    // 扣号时再次检查余号与开始时间，返回 0 表示此次扣减被拒绝。
     @Update("""
             UPDATE clinic_slot SET remaining = remaining - 1
             WHERE id = #{slotId} AND remaining > 0
@@ -44,6 +47,7 @@ public interface ClinicSlotMapper {
     int takeOne(@Param("slotId") long slotId, @Param("now") LocalDateTime now,
                 @Param("am") LocalTime am, @Param("pm") LocalTime pm);
 
+    // 回补也限制最大值，避免余号超过该排班发布的容量。
     @Update("UPDATE clinic_slot SET remaining = remaining + 1 WHERE id = #{slotId} AND remaining < capacity")
     int returnOne(long slotId);
 

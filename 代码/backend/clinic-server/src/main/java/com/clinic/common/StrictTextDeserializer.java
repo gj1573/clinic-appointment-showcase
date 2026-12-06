@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.deser.std.StdScalarDeserializer;
 
 import java.io.IOException;
 
+/** 要求指定字段在 JSON 中以字符串传入，避免数字或布尔值被 Jackson 隐式转换成文本。 */
 public class StrictTextDeserializer extends StdScalarDeserializer<String> {
     public StrictTextDeserializer() {
         super(String.class);

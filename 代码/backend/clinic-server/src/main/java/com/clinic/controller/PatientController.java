@@ -17,6 +17,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
 
+/** 管理当前登录账号的就诊人档案。新增和查询都以令牌中的账号 ID 为准。 */
 @RestController
 @RequestMapping("/api/user/patients")
 @RequireRole(Identity.Role.PATIENT)

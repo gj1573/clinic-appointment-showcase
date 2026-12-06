@@ -12,6 +12,7 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
+/** 把参数错误、权限错误和未知异常转换为统一响应。未知异常的细节写入服务端日志。 */
 @RestControllerAdvice
 public class ApiExceptionHandler {
     private static final Logger log = LoggerFactory.getLogger(ApiExceptionHandler.class);
@@ -19,6 +20,7 @@ public class ApiExceptionHandler {
     @ExceptionHandler(ApiException.class)
     public ResponseEntity<Result<Void>> apiError(ApiException exception) {
         ResponseEntity.BodyBuilder response = ResponseEntity.status(exception.status());
+        // 暂时不可用时用 Retry-After 提示客户端至少等待一秒。
         if (exception.status() == HttpStatus.SERVICE_UNAVAILABLE) response.header("Retry-After", "1");
         return response.body(Result.error(exception.getMessage()));
     }

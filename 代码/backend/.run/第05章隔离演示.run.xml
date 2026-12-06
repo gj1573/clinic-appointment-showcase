@@ -1,5 +1,6 @@
 <component name="ProjectRunConfigurationManager">
   <configuration default="false" name="第 05 章隔离演示" type="Application" factoryName="Application">
+    <!-- 这套 IDEA 配置指向独立演示库和文件时钟，数据库口令和签名密钥从本机环境注入。 -->
     <envs>
       <env name="CLINIC_DB_URL" value="jdbc:mysql://127.0.0.1:3306/clinic_ch05_demo?connectionTimeZone=Asia%2FShanghai" />
       <env name="CLINIC_DEMO_ENABLED" value="true" />

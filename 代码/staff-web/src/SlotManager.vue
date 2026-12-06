@@ -85,6 +85,7 @@
 import { listAdminSlots, listDoctors, publishSlot } from './api'
 import { hospitalDate } from './hospitalDate'
 
+// 管理员发布排班并按日查看余号。发布表单日期和列表筛选日期各自维护。
 export default {
   props: { token: { type: String, required: true } },
   data() {
@@ -108,6 +109,7 @@ export default {
   mounted() {
     this.loadDoctors()
     this.loadSlots()
+    // 每秒更新展示用时钟。开诊判断是否允许发布由后端负责。
     this.clockTimer = setInterval(() => { this.now = Date.now() }, 1000)
   },
   beforeDestroy() {
@@ -127,6 +129,7 @@ export default {
       }
     },
     async loadSlots() {
+      // 保留当前日期最后发出的一次查询结果。
       const request = ++this.slotRequest
       this.slotsLoading = !!this.viewDate
       this.slotsError = ''
@@ -158,6 +161,7 @@ export default {
           this.$emit('expired', failure.message)
         } else {
           this.publishError = failure.message
+          // 没有收到业务状态时可能是响应超时。刷新发布日期的列表确认排班是否已写入。
           if (failure.status === undefined) {
             this.viewDate = this.form.date
             await this.loadSlots()
