@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="208" viewBox="0 0 760 208" role="img" aria-labelledby="title desc">
+  <title id="title">挂号、取消与接诊</title>
+  <desc id="desc">有余号时可以挂号。挂号成功扣一个号，开诊前取消补回一个号，当天开诊后接诊不改变余号。</desc>
+  <style>
+    text { font-family: "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; text-anchor: middle; }
+    .state { font-size: 21px; font-weight: 600; }
+    .detail { font-size: 16px; }
+  </style>
+  <g fill="none" stroke="#8596a5" stroke-width="2" stroke-linejoin="round">
+    <path d="M166 104H230 M414 104H442Q452 104 452 94V64Q452 54 462 54H490"/>
+    <path d="M442 104Q452 104 452 114V144Q452 154 462 154H490"/>
+  </g>
+  <g fill="#8596a5">
+    <path d="M225 98l11 6-11 6z M485 48l11 6-11 6z M485 148l11 6-11 6z"/>
+  </g>
+  <rect x="6" y="62" width="160" height="84" rx="12" fill="#f0f6fc" stroke="#a8c2df"/>
+  <rect x="238" y="62" width="176" height="84" rx="12" fill="#08695e"/>
+  <rect x="498" y="12" width="256" height="84" rx="12" fill="#f5f6f8" stroke="#b9c3ce"/>
+  <rect x="498" y="112" width="256" height="84" rx="12" fill="#e6f7f1" stroke="#79bca9"/>
+  <g class="state">
+    <text x="86" y="99" fill="#204b78">有余号</text>
+    <text x="326" y="99" fill="#fff">已预约</text>
+    <text x="626" y="49" fill="#344454">已取消</text>
+    <text x="626" y="149" fill="#075f54">已接诊</text>
+  </g>
+  <g class="detail">
+    <text x="86" y="126" fill="#385978">选择就诊人</text>
+    <text x="326" y="126" fill="#d1faf0">挂号成功，扣 1 个号</text>
+    <text x="626" y="76" fill="#475768">开诊前取消，补回 1 个号</text>
+    <text x="626" y="176" fill="#195f54">当天开诊后接诊，余号不变</text>
+  </g>
+</svg>

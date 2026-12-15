@@ -1,9 +1,13 @@
-<img align="right" src="资料/小程序头像.png" width="80" alt="门诊预约日历">
+<p align="center">
+  <img src="资料/小程序头像.png" width="72" height="72" alt="门诊预约日历">
+</p>
 
-# 门诊预约挂号与接诊系统
+<h1 align="center">门诊预约挂号与接诊系统</h1>
 
-[![CI](https://github.com/gj1573/clinic-appointment-showcase/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/gj1573/clinic-appointment-showcase/actions/workflows/ci.yml)
-[![MIT License](https://img.shields.io/badge/license-MIT-08695e)](LICENSE)
+<p align="center">
+  <a href="https://github.com/gj1573/clinic-appointment-showcase/actions/workflows/ci.yml"><img src="https://github.com/gj1573/clinic-appointment-showcase/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-08695e" alt="MIT License"></a>
+</p>
 
 管理员发布排班，患者用一个账号为多名就诊人挂号，医生在工作台查看自己的候诊名单并确认接诊。项目用一个完整的门诊流程演示如何处理**最后一个号的并发竞争、超时重试和开诊时刻的状态冲突**。
 
@@ -20,20 +24,13 @@ cd clinic-appointment-showcase
 
 按[运行说明](代码/运行说明.md)建库、配置口令并启动后端和两个前端。后端默认监听 `127.0.0.1:8091`。打开两个浏览器标签页，试一次只剩 1 个号的排班。
 
-| 角色 | 操作 | 预期结果 |
-| --- | --- | --- |
-| 管理员 | 在[工作台](http://localhost:5173)用 `admin` 登录，给林医生发布明天上午的排班，容量设为 1 | 余号为 1 |
-| 患者 | 在[患者 H5](http://localhost:5174)选择「患者 A」，查内科明天的号，添加虚构就诊人并挂号 | 「我的预约」显示已预约，排班显示已约满 |
-| 医生 | 在工作台退出管理员账号，用 `doctor-a` 登录，查询明天的名单 | 能找到患者端显示的同一笔预约 |
+1. 以**管理员**身份在[工作台](http://localhost:5173)用 `admin` 登录，给林医生发布明天上午的排班。容量设为 1，确认余号为 1。
+2. 打开[患者 H5](http://localhost:5174)，选择**患者 A**，查内科明天的号，添加虚构就诊人并挂号。「我的预约」应显示「已预约」，排班显示「已约满」。
+3. 在工作台退出管理员账号，用**医生**账号 `doctor-a` 登录，查询明天的名单，核对预约号是否与患者端一致。
 
 开诊前取消，余号会回到 1。想立即演示接诊，可以在[隔离库中推进测试时钟](代码/演示与验证.md#4-三个角色走通同一笔预约)。医院时区为 `Asia/Shanghai`，上午 09:00、下午 14:00 开诊。
 
-```mermaid
-flowchart LR
-    A[有余号] -->|挂号成功，扣 1 个号| B[已预约]
-    B -->|开诊前取消，补回 1 个号| C[已取消]
-    B -->|当天开诊后接诊，余号不变| D[已接诊]
-```
+![挂号成功扣 1 个号。开诊前取消补回 1 个号，当天开诊后接诊不改变余号。](资料/预约流程.svg)
 
 ## 如何验证并发下的预约结果
 
