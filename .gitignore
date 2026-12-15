@@ -1,5 +1,18 @@
-/.idea/
-/.local/
-/.env
-/.env.local
-/.env.*.local
+# 本地环境与 IDE 配置
+.idea/
+*.iml
+.local/
+.env
+.env.*
+!代码/patient-mini/.env.demo
+!代码/patient-mini/.env.development
+!.env.example
+project.private.config.json
+.DS_Store
+Thumbs.db
+
+# 构建与运行产物
+target/
+node_modules/
+dist/
+*.log

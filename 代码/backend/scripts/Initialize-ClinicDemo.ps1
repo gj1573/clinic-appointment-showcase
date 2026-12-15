@@ -1,4 +1,4 @@
-# 按顺序初始化隔离演示库。库名格式限制在课程演示库前缀。
+# 只初始化以 clinic_ch04_ 或 clinic_ch05_ 开头的隔离演示库。
 [CmdletBinding()]
 param(
     [ValidatePattern('^clinic_ch0[45]_[a-zA-Z0-9_]+$')]

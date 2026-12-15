@@ -1,0 +1,129 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: MySQL / ${{ matrix.suite }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: booking
+            database: clinic_ch05_ci
+            script: verify-ch03.mjs
+          - suite: consultation
+            database: clinic_ch04_ci
+            script: verify-ch04.mjs
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: ci-only
+          MYSQL_ROOT_HOST: '%'
+        ports:
+          - 3306/tcp
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 --silent"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    defaults:
+      run:
+        working-directory: 代码/backend
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - run: mvn -B -ntp verify
+      - name: Initialize disposable database
+        shell: pwsh
+        env:
+          MYSQL_PWD: ci-only
+        run: |
+          ./scripts/Initialize-ClinicDemo.ps1 -Database ${{ matrix.database }} -Port ${{ job.services.mysql.ports[3306] }} -MySql mysql
+      - name: Run API and database checks
+        env:
+          CLINIC_TEST_DB_NAME: ${{ matrix.database }}
+          CLINIC_TEST_DB_PORT: ${{ job.services.mysql.ports[3306] }}
+          CLINIC_TEST_API: http://127.0.0.1:8091
+          CLINIC_TEST_CLOCK_FILE: ${{ runner.temp }}/clinic-clock.txt
+          CLINIC_DB_USER: root
+          CLINIC_DB_PASSWORD: ci-only
+          CLINIC_DEMO_ENABLED: 'true'
+          SUITE: ${{ matrix.suite }}
+          SCRIPT: ${{ matrix.script }}
+        run: |
+          export MYSQL_PWD="$CLINIC_DB_PASSWORD"
+          export CLINIC_DB_URL="jdbc:mysql://127.0.0.1:$CLINIC_TEST_DB_PORT/$CLINIC_TEST_DB_NAME?connectionTimeZone=Asia%2FShanghai"
+          export CLINIC_JWT_SECRET="$(openssl rand -hex 32)"
+          export CLINIC_DEMO_PASSWORD="$(openssl rand -hex 16)"
+          export CLINIC_TEST_ADMIN_PASSWORD="$CLINIC_DEMO_PASSWORD"
+
+          cd clinic-server
+          if [[ "$SUITE" == consultation ]]; then
+            echo '2035-01-01T08:55:00+08:00' > "$CLINIC_TEST_CLOCK_FILE"
+            java -Dloader.path=target/test-classes/ -Dloader.main=com.clinicacceptance.Chapter04Application \
+              -cp target/clinic-server-*.jar org.springframework.boot.loader.PropertiesLauncher &
+          else
+            java -jar target/clinic-server-*.jar &
+          fi
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+
+          # Spring starts listening before the demo accounts are committed.
+          for attempt in {1..60}; do
+            kill -0 "$server"
+            if mysql -h 127.0.0.1 -P "$CLINIC_TEST_DB_PORT" -u root "$CLINIC_TEST_DB_NAME" \
+              -Nse "SELECT COUNT(*) FROM staff WHERE demo_account = 1" | grep -qx 3; then
+              node "../scripts/$SCRIPT"
+              exit $?
+            fi
+            sleep 1
+          done
+          echo "::error::Demo accounts were not ready within 60 seconds"
+          exit 1
+
+  frontend:
+    name: Build / ${{ matrix.app }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [staff-web, patient-mini]
+    defaults:
+      run:
+        working-directory: 代码/${{ matrix.app }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: 代码/${{ matrix.app }}/package-lock.json
+      # Lockfiles contain mirror URLs. Keep their integrity checks and use npm in CI.
+      - run: npm ci --registry=https://registry.npmjs.org --replace-registry-host=always
+      - if: matrix.app == 'staff-web'
+        run: npm run build
+      - if: matrix.app == 'patient-mini'
+        run: |
+          npm run build:h5
+          npm run build:mp-weixin

@@ -1,32 +1,68 @@
+<img align="right" src="资料/小程序头像.png" width="80" alt="门诊预约日历">
+
 # 门诊预约挂号与接诊系统
 
-一个面向医院门诊的个人项目。管理员为医生发布排班，患者可以用同一账号为多名就诊人挂号，医生在工作台查看自己的候诊名单并确认接诊。后端使用 Java 17、Spring Boot、MyBatis 和 MySQL，患者端使用 uni-app，员工工作台使用 Vue 2。
+[![CI](https://github.com/gj1573/clinic-appointment-showcase/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/gj1573/clinic-appointment-showcase/actions/workflows/ci.yml)
+[![MIT License](https://img.shields.io/badge/license-MIT-08695e)](LICENSE)
 
-## 一次挂号如何完成
+管理员发布排班，患者用一个账号为多名就诊人挂号，医生在工作台查看自己的候诊名单并确认接诊。项目用一个完整的门诊流程演示如何处理**最后一个号的并发竞争、超时重试和开诊时刻的状态冲突**。
 
-1. 管理员发布某位医生的出诊日期、时段和号源数量。
-2. 患者按科室和日期查号，选择就诊人并确认预约。提交超时后可重试，在“我的预约”中查看结果。
-3. 开诊前，患者可以取消并重新挂号。到了开诊时间，排班医生可以接诊，患者刷新后可看到同一预约的最新状态。
+[本地运行](代码/运行说明.md) · [完整演示](代码/演示与验证.md) · [接口文档](资料/接口文档.md) · [回归记录](资料/回归验证.md) · [参与贡献](CONTRIBUTING.md)
 
-第一次运行可以用浏览器打开员工和患者两个页面，发布一个号，再亲手把它约走。[本地快速开始](代码/运行说明.md) · [微信小程序与完整演示](代码/演示与验证.md)
+## 在浏览器里挂一个号
 
-## 设计与验证
+准备 JDK 17、Maven 3.9、MySQL 8.0、Node.js 20+ 和 npm。首次演示只需要本机浏览器，无需 Redis 或微信账号。请使用虚构数据，演示登录仅限隔离环境。
 
-| 问题 | 实现方式 | MySQL 回归结果 |
+```sh
+git clone https://github.com/gj1573/clinic-appointment-showcase.git
+cd clinic-appointment-showcase
+```
+
+按[运行说明](代码/运行说明.md)建库、配置口令并启动后端和两个前端。后端默认监听 `127.0.0.1:8091`。打开两个浏览器标签页，试一次只剩 1 个号的排班。
+
+| 角色 | 操作 | 预期结果 |
 | --- | --- | --- |
-| 多人同时抢最后一个号 | 挂号事务先锁定排班行，再写入预约并有条件地扣减余号。任一步失败，事务回滚。 | 20 个就诊人同时申请，1 人成功、19 人收到冲突响应，最终余号为 0，只有 1 条有效预约。 |
-| 服务端已挂号，客户端因超时再次提交 | 客户端重试沿用原请求键。数据库分别约束账号内的请求键，以及同一就诊人在同一排班的有效预约。 | 10 个同键同参数请求返回同一预约 ID，余号只减 1。 |
-| 开诊前后，取消和接诊同时到达 | 服务端校验身份、归属和医院时间，从“已预约”条件更新为“已取消”或“已接诊”。取消与回补在同一事务内完成。 | 两种操作分别获胜的场景都已复现，每笔预约只到达一个终态，余号与有效预约数一致。 |
+| 管理员 | 在[工作台](http://localhost:5173)用 `admin` 登录，给林医生发布明天上午的排班，容量设为 1 | 余号为 1 |
+| 患者 | 在[患者 H5](http://localhost:5174)选择「患者 A」，查内科明天的号，添加虚构就诊人并挂号 | 「我的预约」显示已预约，排班显示已约满 |
+| 医生 | 在工作台退出管理员账号，用 `doctor-a` 登录，查询明天的名单 | 能找到患者端显示的同一笔预约 |
 
-测试环境、数据库核对方法与微信端验证范围见[回归验证记录](资料/回归验证.md)。
+开诊前取消，余号会回到 1。想立即演示接诊，可以在[隔离库中推进测试时钟](代码/演示与验证.md#4-三个角色走通同一笔预约)。医院时区为 `Asia/Shanghai`，上午 09:00、下午 14:00 开诊。
 
-## 源码与文档
+```mermaid
+flowchart LR
+    A[有余号] -->|挂号成功，扣 1 个号| B[已预约]
+    B -->|开诊前取消，补回 1 个号| C[已取消]
+    B -->|当天开诊后接诊，余号不变| D[已接诊]
+```
 
-第一次读代码，可以跟着一次患者挂号走。先看[患者页面](代码/patient-mini/src/pages/patients/index.vue)里的 `submitBooking` 如何生成请求键，再读[预约入口](代码/backend/clinic-server/src/main/java/com/clinic/controller/AppointmentController.java)如何取得当前账号。随后沿着[预约服务](代码/backend/clinic-server/src/main/java/com/clinic/service/AppointmentService.java)读到[排班 SQL](代码/backend/clinic-server/src/main/java/com/clinic/mapper/ClinicSlotMapper.java)和[预约表约束](代码/backend/sql/03-appointment.sql)。理解扣号事务后，再看 [Redis 准入](代码/backend/clinic-server/src/main/java/com/clinic/service/BookingAdmission.java)和[并发验证脚本](代码/backend/scripts/verify-ch03.mjs)。
+## 如何验证并发下的预约结果
 
-| 入口 | 内容 |
+每个排班都应满足 **容量 − 余号 = 已预约数 + 已接诊数**。回归脚本发出 HTTP 请求后直接查询 MySQL，核对余号、预约条数和最终状态。
+
+| 场景 | 实现方式 | 本地 MySQL 回归结果 |
+| --- | --- | --- |
+| 20 名就诊人抢最后 1 个号 | 先锁排班行，再写预约并有条件地扣号，失败时整个事务回滚 | 1 次成功、19 次 HTTP 409，余号为 0，只有 1 条有效预约 |
+| 挂号响应丢失后重试 | 客户端复用请求键，数据库分别约束账号内的请求键和同一排班的有效就诊人 | 10 次同键同参数并发请求返回同一预约 ID，只扣 1 个号 |
+| 取消和接诊跨开诊时间竞争 | 锁定排班后重新读取预约，按医院时间和当前状态更新，取消与回补在同一事务内完成 | 分别复现取消成功和接诊成功，每笔预约只进入一个终态 |
+
+[挂号脚本](代码/backend/scripts/verify-ch03.mjs) · [取消与接诊脚本](代码/backend/scripts/verify-ch04.mjs) · [本地复跑步骤](代码/演示与验证.md#5-复跑关键回归) · [数据库核对 SQL](资料/回归验证.md#复现)
+
+热门排班可选用 [Redis 限制并发](代码/backend/clinic-server/src/main/java/com/clinic/service/BookingAdmission.java)。超出上限时返回可重试的 HTTP 503，Redis 故障时回退到 MySQL。该功能默认关闭。[查看锁等待和响应时间对照](资料/回归验证.md#redis-热门排班对照)
+
+## 源码导航
+
+| 模块 | 技术栈与职责 |
 | --- | --- |
-| [Java 后端](代码/backend) | 鉴权、排班与预约服务、MyBatis Mapper、SQL 迁移和回归脚本 |
-| [患者端](代码/patient-mini) | 微信小程序与 H5 演示，共用就诊人、号源查询和预约页面 |
-| [员工工作台](代码/staff-web) | 管理员排班、医生接诊 |
-| [接口文档](资料/接口文档.md) · [业务与数据](资料/业务与数据.md) | 请求示例、权限边界、预约状态和数据库约束 |
+| [后端](代码/backend) | Java 17、Spring Boot、MyBatis、MySQL，负责鉴权、排班、预约和接诊 |
+| [患者端](代码/patient-mini) | uni-app、Vue 3，H5 与微信小程序共用就诊人、查号和预约页面 |
+| [员工工作台](代码/staff-web) | Vue 2、Element UI，管理员发布排班，医生管理候诊名单 |
+
+沿一次挂号阅读源码，从[患者页面的 `submitBooking`](代码/patient-mini/src/pages/patients/index.vue) 到[预约入口](代码/backend/clinic-server/src/main/java/com/clinic/controller/AppointmentController.java)，再看[事务与幂等处理](代码/backend/clinic-server/src/main/java/com/clinic/service/AppointmentService.java)、[扣号 SQL](代码/backend/clinic-server/src/main/java/com/clinic/mapper/ClinicSlotMapper.java) 和[预约表唯一约束](代码/backend/sql/03-appointment.sql)。
+
+[业务与数据](资料/业务与数据.md) · [验收用例](资料/验收用例.md) · [微信开发者工具与真机](代码/演示与验证.md#6-微信开发者工具和真机)
+
+## 参与项目
+
+欢迎[反馈问题或建议](https://github.com/gj1573/clinic-appointment-showcase/issues/new/choose)。提交 PR 前请查看[贡献指南](CONTRIBUTING.md)。涉及权限、隐私或凭证的问题请按[安全报告流程](SECURITY.md)私下反馈。
+
+本项目采用 [MIT 许可证](LICENSE)，版权所有 © 2026 gj1573。
