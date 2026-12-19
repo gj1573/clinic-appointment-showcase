@@ -44,10 +44,13 @@ public interface ClinicSlotMapper {
     @Select("SELECT id FROM clinic_slot WHERE id = #{slotId} FOR UPDATE")
     Long lockById(long slotId);
 
+    @Select("SELECT closed_at IS NOT NULL FROM clinic_slot WHERE id=#{slotId}")
+    boolean closed(long slotId);
+
     // 扣号时再次检查余号与开始时间，返回 0 表示此次扣减被拒绝。
     @Update("""
             UPDATE clinic_slot SET remaining = remaining - 1
-            WHERE id = #{slotId} AND remaining > 0
+            WHERE id = #{slotId} AND remaining > 0 AND closed_at IS NULL
               AND TIMESTAMP(service_date, CASE period WHEN 'AM' THEN #{am} ELSE #{pm} END) > #{now}
             """)
     int takeOne(@Param("slotId") long slotId, @Param("now") LocalDateTime now,

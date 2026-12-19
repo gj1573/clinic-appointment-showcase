@@ -14,4 +14,10 @@ public record ClinicSlot(long id, long doctorId, String doctorName, long departm
     public OffsetDateTime startsAt() {
         return period.startsAt(date);
     }
+
+    @JsonProperty
+    @JsonFormat(pattern = "uuuu-MM-dd'T'HH:mm:ssXXX")
+    public OffsetDateTime endsAt() {
+        return period.endsAt(date);
+    }
 }

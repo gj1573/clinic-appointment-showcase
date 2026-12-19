@@ -45,11 +45,16 @@ public class AppointmentService {
     }
 
     public List<Appointment> list(long ownerUserId) {
-        return appointments.listByOwner(ownerUserId);
+        return atHospitalTime(appointments.listByOwner(ownerUserId));
     }
 
     public List<Appointment> listForDoctor(long doctorId, String date) {
-        return appointments.listByDoctor(doctorId, ClinicDate.parse(date));
+        return atHospitalTime(appointments.listByDoctor(doctorId, ClinicDate.parse(date)));
+    }
+
+    private List<Appointment> atHospitalTime(List<Appointment> rows) {
+        var now = clock.instant();
+        return rows.stream().map(row -> row.asOf(now)).toList();
     }
 
     public Appointment cancel(long ownerUserId, long id) {
@@ -61,7 +66,7 @@ public class AppointmentService {
             }
             Appointment current = requireOwned(appointments.findByOwner(id, ownerUserId));
             if (!"BOOKED".equals(current.status())) return cancelResult(current);
-            if (current.queue() != null || !clock.instant().isBefore(current.startsAt().toInstant())) {
+            if (current.ended() || current.queue() != null || !clock.instant().isBefore(current.startsAt().toInstant())) {
                 throw new ApiException(HttpStatus.CONFLICT, "该时段已开始，无法取消预约");
             }
             int changed = appointments.finishBooking(current.id(), "CANCELLED");
@@ -79,8 +84,8 @@ public class AppointmentService {
         return appointment;
     }
 
-    private static Appointment cancelResult(Appointment current) {
-        if ("CANCELLED".equals(current.status())) return current;
+    private Appointment cancelResult(Appointment current) {
+        if ("CANCELLED".equals(current.status())) return current.asOf(clock.instant());
         throw new ApiException(HttpStatus.CONFLICT, switch (current.status()) {
             case "SEEN" -> "预约已接诊";
             default -> "预约状态已变化，请刷新后重试";
@@ -126,10 +131,10 @@ public class AppointmentService {
         }
     }
 
-    private static Appointment replay(Appointment appointment, long patientId, long slotId) {
+    private Appointment replay(Appointment appointment, long patientId, long slotId) {
         if (appointment.patientId() != patientId || appointment.slotId() != slotId) {
             throw new ApiException(HttpStatus.CONFLICT, "同一请求键不能用于不同的预约");
         }
-        return appointment;
+        return appointment.asOf(clock.instant());
     }
 }

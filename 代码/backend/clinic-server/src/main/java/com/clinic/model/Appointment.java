@@ -10,14 +10,14 @@ import java.time.OffsetDateTime;
 /** 预约查询和接口返回对象。SQL 提供预约状态和关联资料，开始时间由日期与时段推导。 */
 public record Appointment(long id, long patientId, String patientName, long slotId,
                           String doctorName, String departmentName, LocalDate date,
-                          SlotPeriod period, String status, Ticket queue) {
+                          SlotPeriod period, String status, String attendance, boolean ended, Ticket queue) {
     public record Ticket(int number, String status, int round, OffsetDateTime checkedInAt) {}
 
     // LEFT JOIN 为空时保留 null，尤其是升级前已接诊的预约。
     public Appointment(long id, long patientId, String patientName, long slotId, String doctorName,
                        String departmentName, LocalDate date, SlotPeriod period, String status,
-                       Integer number, String queueStatus, Integer round, LocalDateTime checkedInAt) {
-        this(id, patientId, patientName, slotId, doctorName, departmentName, date, period, status,
+                       String attendance, boolean ended, Integer number, String queueStatus, Integer round, LocalDateTime checkedInAt) {
+        this(id, patientId, patientName, slotId, doctorName, departmentName, date, period, status, attendance, ended,
                 number == null ? null : new Ticket(number, queueStatus, round,
                         checkedInAt.atZone(SlotPeriod.HOSPITAL_ZONE).toOffsetDateTime()));
     }
@@ -26,5 +26,18 @@ public record Appointment(long id, long patientId, String patientName, long slot
     @JsonFormat(pattern = "uuuu-MM-dd'T'HH:mm:ssXXX")
     public OffsetDateTime startsAt() {
         return period.startsAt(date);
+    }
+
+    @JsonProperty
+    @JsonFormat(pattern = "uuuu-MM-dd'T'HH:mm:ssXXX")
+    public OffsetDateTime endsAt() {
+        return period.endsAt(date);
+    }
+
+    // 任务尚未落库时也按医院时间冻结操作，已收诊的历史场次不随时钟回拨开放。
+    public Appointment asOf(java.time.Instant now) {
+        if (ended || now.isBefore(endsAt().toInstant())) return this;
+        return new Appointment(id, patientId, patientName, slotId, doctorName, departmentName,
+                date, period, status, attendance, true, queue);
     }
 }

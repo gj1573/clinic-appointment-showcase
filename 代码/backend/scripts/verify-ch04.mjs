@@ -111,7 +111,7 @@ assert.deepEqual(report('D2 权限拒绝', d2am, d2Before, denied.map(([response
 assert.deepEqual(expect(await queue(doctorA.token, d2Date), 200).map(row => row.id), [own.id, waiting.id, pm.id])
 const cancelled = await cancel(a, pm.id)
 terminal(cancelled, pm, 'CANCELLED')
-setClock(d2Date, '14:00:00')
+setClock(d2Date, '09:00:00')
 assert.deepEqual(await arrivals(d2am), { current: null, waiting: [], missed: [] })
 const arrived = expect(await checkIn(own.id), 200)
 assert.equal(arrived.queue.status, 'WAITING')
@@ -175,7 +175,7 @@ assert.equal(report('D3 09:00:00 接诊', atNine, nineBefore,
   [tooLateToCancel, atNineSeen, cancelSeen], [nine.id]).remaining, 0)
 setClock(followingDay(atNineDate), '09:00:00')
 const repeatSeen = await see(doctorA.token, nine.id)
-assert.deepEqual(expect(repeatSeen, 200), nineSeen)
+assert.deepEqual(expect(repeatSeen, 200), { ...nineSeen, ended: true })
 assert.equal(report('D3 隔日重复接诊', atNine, nineBefore, [repeatSeen], [nine.id]).seen, 1)
 
 for (const winner of ['CANCELLED', 'SEEN']) {

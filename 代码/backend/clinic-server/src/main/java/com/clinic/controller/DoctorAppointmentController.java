@@ -4,6 +4,8 @@ import com.clinic.auth.AuthInterceptor;
 import com.clinic.auth.Identity;
 import com.clinic.auth.RequireRole;
 import com.clinic.common.Result;
+import com.clinic.common.ApiException;
+import org.springframework.http.HttpStatus;
 import com.clinic.model.Appointment;
 import com.clinic.service.AppointmentService;
 import com.clinic.service.VisitService;
@@ -20,7 +22,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import org.springframework.web.bind.annotation.RequestBody;
 import java.util.List;
 
-/** 医生接诊入口。以登录医生 ID 查询指定日期的名单，接诊操作限定在开诊当天。 */
+/** 医生按本人排班接诊，收诊后仍可完成已开始的就诊及核对到院记录。 */
 @RestController
 @RequestMapping("/api/doctor")
 @RequireRole(Identity.Role.DOCTOR)
@@ -56,6 +58,16 @@ public class DoctorAppointmentController {
     public Result<Appointment> complete(@RequestAttribute(AuthInterceptor.CURRENT_IDENTITY) Identity identity,
                                         @PathVariable("id") long id) {
         return Result.success(visits.complete(identity.id(), id));
+    }
+
+    @PostMapping("/appointments/{id}/review")
+    public Result<Appointment> review(@RequestAttribute(AuthInterceptor.CURRENT_IDENTITY) Identity identity,
+                                      @PathVariable("id") long id, @RequestBody JsonNode body) {
+        String note = body.path("note").textValue();
+        if (id <= 0 || body.size() != 1 || note == null || note.isBlank() || note.strip().length() > 500) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "请提供有效预约号和 1 至 500 字的核对说明");
+        }
+        return Result.success(visits.review(identity.id(), id, note.strip()));
     }
 
     @GetMapping("/slots/{slotId}/queue")

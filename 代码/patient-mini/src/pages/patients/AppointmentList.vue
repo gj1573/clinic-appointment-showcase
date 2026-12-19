@@ -10,38 +10,41 @@
       <view v-for="appointment in appointments" :key="appointment.id" class="appointment">
         <view class="summary">
           <text class="doctor">{{ appointment.departmentName }} · {{ appointment.doctorName }}</text>
-          <text class="status">{{ statusLabel[appointment.status] }}</text>
+          <text class="status">{{ summary(appointment) }}</text>
         </view>
         <view class="muted">
           {{ appointment.date }} {{ appointment.period === 'AM' ? '上午' : '下午' }}
-          {{ appointment.startsAt.slice(11, 16) }}
+          {{ appointment.startsAt.slice(11, 16) }}–{{ appointment.endsAt.slice(11, 16) }}
         </view>
         <view class="muted">就诊人 {{ appointment.patientName }}</view>
         <view class="muted">预约号 {{ appointment.id }}</view>
+        <view v-if="detailId && appointment.ended && appointment.status === 'BOOKED'" class="muted">
+          {{ attendanceHints[appointment.attendance] || '本场已收诊，暂无到院结论。请刷新查看或联系门诊。' }}
+        </view>
         <view v-if="appointment.queue" class="ticket">
           <view class="summary">
             <text>候诊号 {{ appointment.queue.number }}</text>
-            <text>{{ label(appointment) }}</text>
+            <text>{{ appointment.ended && appointment.status === 'BOOKED' ? '收诊时 · ' : '' }}{{ label(appointment) }}</text>
           </view>
           <view v-if="detailId" class="muted">
             签到时间 {{ appointment.queue.checkedInAt.slice(11, 19) }} · 第 {{ appointment.queue.round }} 轮
           </view>
-          <view v-if="detailId" class="muted">
+          <view v-if="detailId && (!appointment.ended || appointment.status === 'SEEN')" class="muted">
             {{ hints[appointment.queue.status] }}
           </view>
-          <button v-if="detailId && appointment.queue.status === 'MISSED'" class="primary"
+          <button v-if="detailId && !appointment.ended && appointment.queue.status === 'MISSED'" class="primary"
                   :disabled="busyId !== null" :loading="busyId === appointment.id"
                   @tap="submitArrival(appointment)">重新排队</button>
         </view>
         <button v-if="!detailId" class="primary" :disabled="busyId !== null" @tap="open(appointment.id)">
           预约详情
         </button>
-        <template v-if="appointment.status === 'BOOKED' && !appointment.queue">
-          <view v-if="detailId" class="muted">请在排班当天开诊后签到，开诊前可取消预约。</view>
+        <template v-if="!appointment.ended && appointment.status === 'BOOKED' && !appointment.queue">
+          <view v-if="detailId" class="muted">开诊前可取消预约，请在开诊后、收诊前签到。</view>
           <button v-if="detailId" class="primary" :loading="busyId !== null" :disabled="busyId !== null"
                   @tap="submitArrival(appointment)">到院签到</button>
         </template>
-        <button v-if="!detailId && appointment.status === 'BOOKED' && !appointment.queue" class="secondary"
+        <button v-if="!detailId && !appointment.ended && appointment.status === 'BOOKED' && !appointment.queue" class="secondary"
                 :disabled="busyId !== null" :loading="busyId === appointment.id"
                 @tap="confirmCancel(appointment)">
           取消预约
@@ -71,8 +74,18 @@ const notice = ref('')
 const busyId = ref(null)
 const detailId = ref(null)
 const statusLabel = {
+  NO_SHOW: '未到诊', REVIEW_REQUIRED: '待核对', REVIEWED: '已核对',
   BOOKED: '已预约', CANCELLED: '已取消', SEEN: '已接诊',
   WAITING: '等待叫号', CALLED: '已叫号', MISSED: '已过号', IN_SERVICE: '接诊中', COMPLETED: '已完成就诊'
+}
+const attendanceHints = {
+  NO_SHOW: '本场已收诊，未查到签到记录。如有疑问，请联系门诊。',
+  REVIEW_REQUIRED: '您已签到，本场已收诊。医生核对后可在这里查看状态。',
+  REVIEWED: '医生已核对本次到院记录。如需进一步帮助，请联系门诊。'
+}
+function summary(row) {
+  if (row.attendance) return statusLabel[row.attendance]
+  return row.ended && row.status === 'BOOKED' ? '已收诊' : statusLabel[row.status]
 }
 const hints = {
   WAITING: '请留意叫号，刷新查看进度', CALLED: '请前往诊室',

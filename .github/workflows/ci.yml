@@ -30,6 +30,9 @@ jobs:
           - suite: requeue
             database: clinic_ch07_ci
             script: verify-ch07.mjs
+          - suite: closing
+            database: clinic_ch08_ci
+            script: verify-ch08.mjs
     services:
       mysql:
         image: mysql:8.0
@@ -107,8 +110,24 @@ jobs:
             return 1
           }
 
+          if [[ "$SUITE" == closing ]]; then
+            export CLINIC_CLOSING_DELAY_MS=2000
+          fi
           start_server
           trap 'kill "$server" 2>/dev/null || true' EXIT
+          if [[ "$SUITE" == closing ]]; then
+            set -o pipefail
+            node "../scripts/$SCRIPT" | tee "$RUNNER_TEMP/closing.log"
+            # The script selects a free date and generates a fresh fixture on each run.
+            read -r cutoff fixture < <(awk 'NF >= 2 && $(NF-1) == "--after-restart" {print $2, $NF}' "$RUNNER_TEMP/closing.log")
+            [[ "$cutoff" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T17:00:00\+08:00$ && "$fixture" =~ ^[a-f0-9]{8}$ ]]
+            kill "$server"
+            wait "$server" || true
+            echo "$cutoff" > "$CLINIC_TEST_CLOCK_FILE"
+            start_server
+            node "../scripts/$SCRIPT" --after-restart "$fixture"
+            exit 0
+          fi
           if [[ "$SUITE" != requeue ]]; then
             node "../scripts/$SCRIPT"
             exit 0

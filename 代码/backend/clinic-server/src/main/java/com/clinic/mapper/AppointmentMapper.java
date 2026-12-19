@@ -19,7 +19,7 @@ public interface AppointmentMapper {
     String APPOINTMENTS = """
             SELECT a.id, a.patient_id, p.display_name AS patient_name, a.slot_id,
                    doctor.name AS doctor_name, d.name AS department_name,
-                   s.service_date, s.period, a.status,
+                   s.service_date, s.period, a.status, a.attendance, s.closed_at IS NOT NULL AS ended,
                    q.queue_no, q.status AS queue_status, q.round_no, q.checked_in_at
             FROM appointment a
             LEFT JOIN visit_queue q ON q.appointment_id = a.id
@@ -49,6 +49,8 @@ public interface AppointmentMapper {
             @Arg(column = "service_date", javaType = LocalDate.class),
             @Arg(column = "period", javaType = SlotPeriod.class),
             @Arg(column = "status", javaType = String.class),
+            @Arg(column = "attendance", javaType = String.class),
+            @Arg(column = "ended", javaType = boolean.class),
             @Arg(column = "queue_no", javaType = Integer.class),
             @Arg(column = "queue_status", javaType = String.class),
             @Arg(column = "round_no", javaType = Integer.class),
@@ -89,4 +91,14 @@ public interface AppointmentMapper {
     // 只有已预约状态能进入终态，受影响行数用于判断本次是否完成转换。
     @Update("UPDATE appointment SET status = #{status} WHERE id = #{id} AND status = 'BOOKED'")
     int finishBooking(@Param("id") long id, @Param("status") String status);
+
+    @Update("""
+            UPDATE appointment SET attendance='REVIEWED', reviewed_by=#{doctor}, reviewed_at=#{now}, review_note=#{note}
+            WHERE id=#{id} AND status='BOOKED' AND attendance='REVIEW_REQUIRED'
+            """)
+    int review(@Param("id") long id, @Param("doctor") long doctor, @Param("note") String note,
+               @Param("now") java.time.LocalDateTime now);
+
+    @Select("SELECT review_note FROM appointment WHERE id=#{id} AND reviewed_by=#{doctor}")
+    String reviewNote(@Param("id") long id, @Param("doctor") long doctor);
 }

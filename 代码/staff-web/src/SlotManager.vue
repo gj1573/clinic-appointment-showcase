@@ -60,17 +60,18 @@
       <div v-else-if="!slots.length" class="feedback">当天尚未发布排班。</div>
       <div v-else class="table-wrap">
         <table>
-          <thead><tr><th>医生</th><th>科室</th><th>开始时间</th><th>容量</th><th>余号</th><th>状态</th></tr></thead>
+          <thead><tr><th>医生</th><th>科室</th><th>就诊时段</th><th>容量</th><th>余号</th><th>状态</th></tr></thead>
           <tbody>
             <tr v-for="slot in slots" :key="slot.id">
               <td>{{ slot.doctorName }}</td>
               <td>{{ slot.departmentName }}</td>
-              <td>{{ slot.startsAt.slice(11, 16) }}</td>
+              <td>{{ slot.startsAt.slice(11, 16) }}–{{ slot.endsAt.slice(11, 16) }}</td>
               <td>{{ slot.capacity }}</td>
               <td>{{ slot.remaining }}</td>
               <td>
-                <span v-if="hasStarted(slot)">已开始</span>
-                <span v-if="slot.remaining === 0">已约满</span>
+                <span v-if="hasEnded(slot)">已收诊</span>
+                <span v-else-if="hasStarted(slot)">已开始</span>
+                <span v-else-if="slot.remaining === 0">已约满</span>
                 <span v-if="slot.remaining > 0 && !hasStarted(slot)">可预约</span>
               </td>
             </tr>
@@ -170,6 +171,9 @@ export default {
       } finally {
         this.publishing = false
       }
+    },
+    hasEnded(slot) {
+      return Date.parse(slot.endsAt) <= this.now
     },
     hasStarted(slot) {
       return Date.parse(slot.startsAt) <= this.now

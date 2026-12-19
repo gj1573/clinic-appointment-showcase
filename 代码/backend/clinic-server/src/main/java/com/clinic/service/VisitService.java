@@ -44,7 +44,7 @@ public class VisitService {
     public record QueueView(Appointment current, List<Appointment> waiting, List<Appointment> missed) {}
 
     public Appointment detail(long owner, long id) {
-        return owned(appointments.findByOwner(id, owner));
+        return owned(appointments.findByOwner(id, owner)).asOf(clock.instant());
     }
 
     public QueueView queue(long doctor, long slot) {
@@ -52,7 +52,9 @@ public class VisitService {
         Appointment current = null;
         List<Appointment> waiting = new ArrayList<>();
         List<Appointment> missed = new ArrayList<>();
-        for (Appointment row : appointments.activeQueue(doctor, slot)) {
+        var now = clock.instant();
+        for (Appointment item : appointments.activeQueue(doctor, slot)) {
+            Appointment row = item.asOf(now);
             switch (row.queue().status()) {
                 case "WAITING" -> waiting.add(row);
                 case "MISSED" -> missed.add(row);
@@ -65,6 +67,7 @@ public class VisitService {
     public Appointment checkIn(long owner, long id) {
         return change(() -> detail(owner, id), row -> {
             if (row.queue() != null) return row;
+            if (row.ended()) throw conflict("该排班已收诊");
             if (!"BOOKED".equals(row.status())) throw conflict("仅已预约的记录可以签到");
             visits.checkIn(row.slotId(), id, openTime(clock, row.date(), row.period()));
             return detail(owner, id);
@@ -80,8 +83,9 @@ public class VisitService {
                 Operation previous = visits.doctorRequest(doctor, key);
                 if (previous != null) {
                     if (!"CALL_NEXT".equals(previous.action()) || previous.slotId() != slot) throw keyConflict();
-                    return owned(appointments.findByDoctor(previous.appointmentId(), doctor));
+                    return owned(appointments.findByDoctor(previous.appointmentId(), doctor)).asOf(clock.instant());
                 }
+                if (slots.closed(slot)) throw conflict("该排班已收诊");
                 LocalDateTime now = openTime(clock, schedule.date(), schedule.period());
                 if (visits.current(slot) != null) throw conflict("请先完成当前患者的就诊");
                 Long id = visits.head(slot);
@@ -124,6 +128,7 @@ public class VisitService {
                 requireState(row, "BOOKED", miss ? "CALLED" : "MISSED",
                         miss ? "仅已叫号的患者可以标记过号" : "仅过号后可以重新排队");
                 requireRound(row, round);
+                if (row.ended()) throw conflict("该排班已收诊");
                 LocalDateTime now = openTime(clock, row.date(), row.period());
                 int changed = miss ? visits.miss(row.id(), round)
                         : visits.requeue(row.id(), round, visits.nextSequence(row.slotId()));
@@ -145,6 +150,7 @@ public class VisitService {
     public Appointment see(long doctor, long id, Integer round) {
         return change(() -> appointments.findByDoctor(id, doctor), row -> {
             if ("SEEN".equals(row.status())) return row;
+            if (row.ended()) throw conflict("该排班已收诊");
             requireRound(row, round);
             requireState(row, "BOOKED", "CALLED", "请先按候诊顺序叫号");
             LocalDateTime now = openTime(clock, row.date(), row.period());
@@ -159,8 +165,22 @@ public class VisitService {
         return change(() -> appointments.findByDoctor(id, doctor), row -> {
             if (row.queue() != null && "COMPLETED".equals(row.queue().status())) return row;
             requireState(row, "SEEN", "IN_SERVICE", "请先开始接诊");
-            if (visits.complete(id, openTime(clock, row.date(), row.period())) != 1) {
+            LocalDateTime now = LocalDateTime.ofInstant(clock.instant(), SlotPeriod.HOSPITAL_ZONE);
+            if (visits.complete(id, now) != 1) {
                 throw conflict("就诊状态已变化，请刷新后重试");
+            }
+            return owned(appointments.findByDoctor(id, doctor));
+        });
+    }
+
+    public Appointment review(long doctor, long id, String note) {
+        return change(() -> appointments.findByDoctor(id, doctor), row -> {
+            if ("REVIEWED".equals(row.attendance()) && note.equals(appointments.reviewNote(id, doctor))) {
+                return row;
+            }
+            if (!"REVIEW_REQUIRED".equals(row.attendance()) || appointments.review(id, doctor, note,
+                    LocalDateTime.ofInstant(clock.instant(), SlotPeriod.HOSPITAL_ZONE)) != 1) {
+                throw conflict("仅可核对待核对的预约，已提交的核对结果不能修改");
             }
             return owned(appointments.findByDoctor(id, doctor));
         });
@@ -171,15 +191,16 @@ public class VisitService {
         Appointment initial = owned(find.get());
         return transaction.execute(tx -> {
             owned(slots.lockById(initial.slotId()));
-            return action.apply(owned(find.get()));
+            return action.apply(owned(find.get())).asOf(clock.instant());
         });
     }
 
     static LocalDateTime openTime(Clock clock, LocalDate date, SlotPeriod period) {
         LocalDateTime now = LocalDateTime.ofInstant(clock.instant(), SlotPeriod.HOSPITAL_ZONE);
-        if (!now.toLocalDate().equals(date) || now.toLocalTime().isBefore(period.startTime())) {
-            throw conflict("请在排班当天开诊后操作");
+        if (now.isBefore(period.startsAt(date).toLocalDateTime())) {
+            throw conflict("请在排班开诊后操作");
         }
+        if (!now.isBefore(period.endsAt(date).toLocalDateTime())) throw conflict("该排班已收诊");
         return now;
     }
 

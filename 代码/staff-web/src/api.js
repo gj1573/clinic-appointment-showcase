@@ -65,3 +65,7 @@ export function callNext(token, slotId, requestId) {
 export function completeAppointment(token, id) {
   return request(`/api/doctor/appointments/${id}/complete`, { token, method: 'POST' })
 }
+
+export function reviewAppointment(token, id, note) {
+  return request(`/api/doctor/appointments/${id}/review`, { token, method: 'POST', body: { note } })
+}

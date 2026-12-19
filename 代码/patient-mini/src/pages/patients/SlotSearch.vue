@@ -32,7 +32,7 @@
         <view v-for="slot in slots" :key="slot.id" class="slot-row">
           <view>
             <view class="doctor">{{ slot.doctorName }}</view>
-            <view class="muted">开始 {{ slot.startsAt.slice(11, 16) }} · 余号 {{ slot.remaining }}</view>
+            <view class="muted">{{ slot.startsAt.slice(11, 16) }}–{{ slot.endsAt.slice(11, 16) }} · 余号 {{ slot.remaining }}</view>
           </view>
           <button class="slot-button secondary" :disabled="slot.remaining === 0" @tap="emit('select', slot)">
             {{ slot.remaining === 0 ? '已约满' : '选择' }}

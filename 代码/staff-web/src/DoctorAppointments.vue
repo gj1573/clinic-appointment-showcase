@@ -25,7 +25,7 @@
         <tbody>
           <tr v-for="appointment in appointments" :key="appointment.id">
             <td>{{ appointment.id }}</td>
-            <td>{{ appointment.period === 'AM' ? '上午' : '下午' }} {{ appointment.startsAt.slice(11, 16) }}</td>
+            <td>{{ appointment.period === 'AM' ? '上午' : '下午' }} {{ range(appointment) }}</td>
             <td>{{ appointment.patientName }}</td>
             <td>{{ status(appointment) }}</td>
             <td>{{ appointment.queue ? appointment.queue.number : '—' }}</td>
@@ -36,14 +36,29 @@
 
       <section v-for="group in groups" :key="group.slotId" class="arrival">
         <div class="queue-header">
-          <h3>{{ group.time }} 到院队列 · 排班 {{ group.slotId }}</h3>
-          <el-button type="primary" size="small" :disabled="pendingId !== null || !!group.current"
+          <h3>{{ group.time }} {{ group.ended ? '已收诊' : '到院队列' }} · 排班 {{ group.slotId }}</h3>
+          <el-button v-if="!group.ended" type="primary" size="small" :disabled="pendingId !== null || !!group.current"
                      @click="call(group)">
             {{ retryKeys[group.slotId] ? '重试上次叫号' : '叫下一位' }}
           </el-button>
         </div>
-        <div v-if="!group.rows.length" class="feedback">暂无候诊患者，签到后请刷新名单。</div>
-        <div v-else class="table-wrap">
+        <div v-if="group.ended" class="reviews">
+          <strong>待核对 · {{ group.reviews.length }} 人</strong>
+          <div v-if="!group.reviews.length">暂无待核对记录。</div>
+          <div v-else>仅记录到院核对结果，保留原候诊记录。提交后不可修改。</div>
+          <form v-for="row in group.reviews" :key="row.id" class="review" @submit.prevent="review(row)">
+            <label :for="'note-' + row.id">
+              {{ row.patientName }} · 预约号 {{ row.id }} · 候诊号 {{ row.queue.number }}
+              · 收诊时{{ progress(row) }} · 第 {{ row.queue.round }} 轮
+            </label>
+            <input :id="'note-' + row.id" v-model="notes[row.id]" maxlength="500" required
+                   placeholder="填写核对说明（仅供内部留存）" :disabled="pendingId !== null" />
+            <el-button type="primary" native-type="submit" size="small"
+                       :disabled="pendingId !== null || !notes[row.id] || !notes[row.id].trim()">确认已核对</el-button>
+          </form>
+        </div>
+        <div v-else-if="!group.rows.length" class="feedback">暂无候诊患者，签到后请刷新名单。</div>
+        <div v-if="group.rows.length" class="table-wrap">
           <table>
             <thead><tr><th>候诊号</th><th>预约号</th><th>就诊人</th><th>状态</th><th>操作</th></tr></thead>
             <tbody>
@@ -76,10 +91,11 @@
 </template>
 
 <script>
-import { listDoctorAppointments, visitQueue, callNext, seeAppointment, markMissed, completeAppointment } from './api'
+import { listDoctorAppointments, visitQueue, callNext, seeAppointment, markMissed, completeAppointment, reviewAppointment } from './api'
 import { hospitalDate } from './hospitalDate'
 
 const labels = {
+  NO_SHOW: '未到诊', REVIEW_REQUIRED: '待核对', REVIEWED: '已核对',
   WAITING: '等待叫号', CALLED: '已叫号', IN_SERVICE: '接诊中', COMPLETED: '已完成就诊',
   BOOKED: '未签到', SEEN: '已接诊', MISSED: '已过号'
 }
@@ -88,15 +104,26 @@ export default {
   props: { token: { type: String, required: true } },
   data() {
     return {
-      date: hospitalDate(), appointments: [], groups: [], retryKeys: {},
+      date: hospitalDate(), appointments: [], groups: [], retryKeys: {}, notes: {},
       loading: false, pendingId: null, listError: '', actionError: '', notice: '', requestVersion: 0
     }
   },
   mounted() { this.load() },
   beforeDestroy() { this.requestVersion++ },
   methods: {
-    status(row) {
+    range(row) {
+      return row.startsAt.slice(11, 16) + '–' + row.endsAt.slice(11, 16)
+    },
+    progress(row) {
       return labels[row.queue ? row.queue.status : row.status]
+    },
+    status(row) {
+      if (row.attendance) return labels[row.attendance]
+      return row.ended && row.status === 'BOOKED' ? '已收诊 · 暂无结论' : this.progress(row)
+    },
+    review(row) {
+      const note = (this.notes[row.id] || '').trim()
+      if (note) this.perform(row.slotId, () => reviewAppointment(this.token, row.id, note))
     },
     refresh() {
       this.actionError = this.notice = ''
@@ -112,12 +139,22 @@ export default {
       try {
         const result = await listDoctorAppointments(this.token, this.date)
         if (request !== this.requestVersion) return
-        const slots = new Map(result.map(row => [row.slotId, row.startsAt.slice(11, 16)]))
-        const groups = await Promise.all(Array.from(slots, async ([slotId, time]) => {
+        const slots = new Map(result.map(row => [row.slotId, row]))
+        const groups = await Promise.all(Array.from(slots, async ([slotId, slot]) => {
+          const time = this.range(slot)
+          if (slot.ended) {
+            const entries = result.filter(row => row.slotId === slotId)
+            const reviews = entries.filter(row => row.attendance === 'REVIEW_REQUIRED')
+            const current = entries.find(row => row.queue && row.queue.status === 'IN_SERVICE')
+            return { slotId, time, ended: true, reviews, current, missed: [], rows: current ? [current] : [] }
+          }
           const { current, waiting, missed } = await visitQueue(this.token, slotId)
           return { slotId, time, current, missed, rows: current ? [current, ...waiting] : waiting }
         }))
         if (request !== this.requestVersion) return
+        for (const row of result) {
+          if (row.attendance === 'REVIEWED') this.$delete(this.notes, row.id)
+        }
         this.appointments = result
         this.groups = groups
       } catch (failure) {
@@ -186,6 +223,9 @@ export default {
 .queue-header { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
 .arrival { margin-top: 28px; padding-top: 16px; border-top: 1px solid #b8cbc2; }
 .current { background: #f1faf6; font-weight: 600; }
+.reviews { margin-top: 16px; padding: 16px; background: #f1f7f4; line-height: 1.8; }
+.review { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 12px; }
+.review input { flex: 1 1 240px; min-width: 0; padding: 9px; border: 1px solid #91aa9d; border-radius: 4px; }
 .missed { margin-top: 16px; padding: 12px 14px; background: #fff6e5; color: #78460e; line-height: 1.8; }
 .queue-header h3, .queue-header h2 { margin: 0 auto 0 0; }
 .queue-header label { display: flex; align-items: center; gap: 8px; color: #36544b; }

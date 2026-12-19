@@ -31,11 +31,35 @@ class VisitServiceTest {
     }
 
     @Test
+    void migrationStartsWithTheFirstFullPeriod() {
+        var am = SlotPeriod.AM.startsAt(day).toLocalDateTime();
+        var pm = SlotPeriod.PM.startsAt(day).toLocalDateTime();
+        assertEquals(am, SlotPeriod.firstFullStart(am));
+        assertEquals(pm, SlotPeriod.firstFullStart(am.plusNanos(1)));
+        assertEquals(pm, SlotPeriod.firstFullStart(pm));
+        assertEquals(am.plusDays(1), SlotPeriod.firstFullStart(pm.plusNanos(1)));
+    }
+
+    @ParameterizedTest
+    @EnumSource(SlotPeriod.class)
+    void closingIsExclusiveEvenBeforeTheScan(SlotPeriod period) {
+        var end = period.endsAt(day);
+        assertEquals(period == SlotPeriod.AM ? 12 : 17, end.getHour());
+        assertEquals(end.minusSeconds(1).toLocalDateTime(), VisitService.openTime(
+                Clock.fixed(end.minusSeconds(1).toInstant(), ZoneOffset.UTC), day, period));
+        for (var time : new java.time.OffsetDateTime[]{end, end.plusSeconds(1)}) {
+            var clock = Clock.fixed(time.toInstant(), ZoneOffset.UTC);
+            assertEquals(HttpStatus.CONFLICT,
+                    assertThrows(ApiException.class, () -> VisitService.openTime(clock, day, period)).status());
+        }
+    }
+
+    @Test
     void onlyMatchingBookingAndQueueCanAdvance() {
         for (String status : new String[]{"BOOKED", "SEEN", "CANCELLED"}) {
             for (String progress : new String[]{null, "WAITING", "CALLED", "MISSED", "IN_SERVICE", "COMPLETED"}) {
                 var ticket = progress == null ? null : new Appointment.Ticket(1, progress, 1, SlotPeriod.AM.startsAt(day));
-                var row = new Appointment(1, 1, "小禾", 1, "林医生", "内科", day, SlotPeriod.AM, status, ticket);
+                var row = new Appointment(1, 1, "小禾", 1, "林医生", "内科", day, SlotPeriod.AM, status, null, false, ticket);
                 check(row, "BOOKED", "CALLED", status.equals("BOOKED") && "CALLED".equals(progress));
                 check(row, "BOOKED", "MISSED", status.equals("BOOKED") && "MISSED".equals(progress));
                 check(row, "SEEN", "IN_SERVICE", status.equals("SEEN") && "IN_SERVICE".equals(progress));
@@ -46,7 +70,7 @@ class VisitServiceTest {
     @Test
     void onlyDisplayedRoundCanAdvance() {
         var ticket = new Appointment.Ticket(1, "CALLED", 2, SlotPeriod.AM.startsAt(day));
-        var row = new Appointment(1, 1, "小禾", 1, "林医生", "内科", day, SlotPeriod.AM, "BOOKED", ticket);
+        var row = new Appointment(1, 1, "小禾", 1, "林医生", "内科", day, SlotPeriod.AM, "BOOKED", null, false, ticket);
         VisitService.requireRound(row, 2);
         for (int stale : new int[]{1, 3}) {
             assertEquals(HttpStatus.CONFLICT,

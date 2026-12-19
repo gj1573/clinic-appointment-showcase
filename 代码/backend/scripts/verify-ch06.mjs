@@ -72,6 +72,29 @@ async function arrive({ date, grain, rain }) {
   return [first, second]
 }
 
+// F5 需要第一版准备的三条历史预约。未提供夹具时显式报告未执行。
+if (process.argv.includes('--legacy')) {
+  const date = '2035-01-01'
+  const rows = expect(await get(patientPath, a), 200).filter(r => r.date === date && r.patientName.startsWith('F5-'))
+  assert.deepEqual(rows.map(r => [r.patientName, r.status, r.queue]), [
+    ['F5-历史取消', 'CANCELLED', null], ['F5-历史预约', 'BOOKED', null], ['F5-历史接诊', 'SEEN', null]
+  ])
+  const [cancelled, booked, seen] = rows
+  const slot = { id: booked.slotId, capacity: 3 }
+  assert.ok(rows.every(row => row.slotId === slot.id))
+  const before = snapshot(slot)
+  assert.equal(before.remaining, 1)
+  setClock(date, '09:00:00')
+  assert.deepEqual(expect(await post(`${doctorPath}/${seen.id}/see`, doc), 200), seen)
+  expect(await call(slot.id), 409)
+  expect(await check(a, cancelled.id), 409)
+  const arrived = expect(await check(a, booked.id), 200)
+  assert.deepEqual([arrived.queue.number, arrived.queue.status], [1, 'WAITING'])
+  assert.equal(mysql(`SELECT appointment_id FROM visit_queue WHERE slot_id=${slot.id}`), String(booked.id))
+  assert.deepEqual(snapshot(slot), before)
+  console.log('F5', slot, rows.map(r => r.id), before)
+} else console.log('F5 未运行，需旧版夹具升级后指定 --legacy')
+
 // F1：先挂小雨，先签小禾。
 {
   const data = await pair()
@@ -179,26 +202,4 @@ async function arrive({ date, grain, rain }) {
   console.log('F4', records)
 }
 
-// F5 需要第一版准备的三条历史预约。未提供夹具时显式报告未执行。
-if (process.argv.includes('--legacy')) {
-  const date = '2035-01-01'
-  const rows = expect(await get(patientPath, a), 200).filter(r => r.date === date && r.patientName.startsWith('F5-'))
-  assert.deepEqual(rows.map(r => [r.patientName, r.status, r.queue]), [
-    ['F5-历史取消', 'CANCELLED', null], ['F5-历史预约', 'BOOKED', null], ['F5-历史接诊', 'SEEN', null]
-  ])
-  const [cancelled, booked, seen] = rows
-  const slot = { id: booked.slotId, capacity: 3 }
-  assert.ok(rows.every(row => row.slotId === slot.id))
-  const before = snapshot(slot)
-  assert.equal(before.remaining, 1)
-  setClock(date, '09:00:00')
-  assert.deepEqual(expect(await post(`${doctorPath}/${seen.id}/see`, doc), 200), seen)
-  expect(await call(slot.id), 409)
-  expect(await check(a, cancelled.id), 409)
-  const arrived = expect(await check(a, booked.id), 200)
-  assert.deepEqual([arrived.queue.number, arrived.queue.status], [1, 'WAITING'])
-  assert.equal(mysql(`SELECT appointment_id FROM visit_queue WHERE slot_id=${slot.id}`), String(booked.id))
-  assert.deepEqual(snapshot(slot), before)
-  console.log('F5', slot, rows.map(r => r.id), before)
-} else console.log('F5 未运行，需旧版夹具升级后指定 --legacy')
 console.log({ fixture, db, mysql: mysql('SELECT VERSION()') })
