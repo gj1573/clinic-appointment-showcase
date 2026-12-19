@@ -74,6 +74,13 @@ public class AppointmentController {
         return Result.success(visits.checkIn(identity.id(), id));
     }
 
+    @PostMapping("/{id}/requeue")
+    public Result<Appointment> requeue(@RequestAttribute(AuthInterceptor.CURRENT_IDENTITY) Identity identity,
+                                       @PathVariable("id") long id, @RequestBody JsonNode body) {
+        VisitInput input = VisitInput.parse(body);
+        return Result.success(visits.requeue(identity.id(), id, input.requestId(), input.round()));
+    }
+
     public record BookingInput(JsonNode patientId, JsonNode slotId,
                                @JsonDeserialize(using = StrictTextDeserializer.class) String requestId) {
     }

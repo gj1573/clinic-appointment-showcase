@@ -46,8 +46,12 @@ export function listDoctorAppointments(token, date) {
   return request('/api/doctor/appointments?date=' + encodeURIComponent(date), { token })
 }
 
-export function seeAppointment(token, id) {
-  return request(`/api/doctor/appointments/${id}/see`, { token, method: 'POST' })
+export function seeAppointment(token, id, round) {
+  return request(`/api/doctor/appointments/${id}/see`, { token, method: 'POST', body: { round } })
+}
+
+export function markMissed(token, id, round, requestId) {
+  return request(`/api/doctor/appointments/${id}/miss`, { token, method: 'POST', body: { round, requestId } })
 }
 
 export function visitQueue(token, slotId) {

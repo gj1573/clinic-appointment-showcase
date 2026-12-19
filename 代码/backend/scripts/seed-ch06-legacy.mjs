@@ -1,7 +1,7 @@
 // 只连接执行完 01–03、仍运行第一版后端的专用空库。
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { requireSandbox, mysql, setClock, staff, patient, post, expect, patientPath, see, cancel } from './acceptance.mjs'
+import { requireSandbox, mysql, setClock, staff, patient, post, expect, patientPath, doctorPath, cancel } from './acceptance.mjs'
 
 requireSandbox('06')
 assert.equal(mysql("SHOW TABLES LIKE 'visit_queue'"), '')
@@ -25,5 +25,5 @@ const booked = await book(await person('F5-历史预约'))
 const cancelled = await book(await person('F5-历史取消'))
 assert.equal(expect(await cancel(token, cancelled.id), 200).status, 'CANCELLED')
 setClock(date, '09:00:00')
-assert.equal(expect(await see(doctor.token, seen.id), 200).status, 'SEEN')
+assert.equal(expect(await post(`${doctorPath}/${seen.id}/see`, doctor.token), 200).status, 'SEEN')
 console.log({ slotId: slot.id, seen: seen.id, booked: booked.id, cancelled: cancelled.id })

@@ -27,6 +27,9 @@ jobs:
           - suite: visit-queue
             database: clinic_ch06_ci
             script: verify-ch06.mjs
+          - suite: requeue
+            database: clinic_ch07_ci
+            script: verify-ch07.mjs
     services:
       mysql:
         image: mysql:8.0
@@ -80,28 +83,47 @@ jobs:
           export CLINIC_TEST_ADMIN_PASSWORD="$CLINIC_DEMO_PASSWORD"
 
           cd clinic-server
-          if [[ "$SUITE" == consultation || "$SUITE" == visit-queue ]]; then
-            echo '2035-01-01T08:55:00+08:00' > "$CLINIC_TEST_CLOCK_FILE"
-            java -Dloader.path=target/test-classes/ -Dloader.main=com.clinicacceptance.Chapter04Application \
-              -cp target/clinic-server-*.jar org.springframework.boot.loader.PropertiesLauncher &
-          else
-            java -jar target/clinic-server-*.jar &
-          fi
-          server=$!
-          trap 'kill "$server" 2>/dev/null || true' EXIT
+          echo '2035-01-01T08:55:00+08:00' > "$CLINIC_TEST_CLOCK_FILE"
 
-          # Spring starts listening before the demo accounts are committed.
-          for attempt in {1..60}; do
-            kill -0 "$server"
-            if mysql -h 127.0.0.1 -P "$CLINIC_TEST_DB_PORT" -u root "$CLINIC_TEST_DB_NAME" \
-              -Nse "SELECT COUNT(*) FROM staff WHERE demo_account = 1" | grep -qx 3; then
-              node "../scripts/$SCRIPT"
-              exit $?
+          start_server() {
+            if [[ "$SUITE" == booking ]]; then
+              java -jar target/clinic-server-*.jar &
+            else
+              java -Dloader.path=target/test-classes/ -Dloader.main=com.clinicacceptance.Chapter04Application \
+                -cp target/clinic-server-*.jar org.springframework.boot.loader.PropertiesLauncher &
             fi
-            sleep 1
+            server=$!
+            # On restart the accounts already exist, so also wait for the new HTTP listener.
+            for attempt in {1..60}; do
+              kill -0 "$server"
+              if curl -s -o /dev/null --max-time 2 "$CLINIC_TEST_API/api/user/appointments" &&
+                 mysql -h 127.0.0.1 -P "$CLINIC_TEST_DB_PORT" -u root "$CLINIC_TEST_DB_NAME" \
+                   -Nse "SELECT COUNT(*) FROM staff WHERE demo_account = 1" | grep -qx 3; then
+                return 0
+              fi
+              sleep 1
+            done
+            echo "::error::API or demo accounts were not ready within 60 seconds"
+            return 1
+          }
+
+          start_server
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          if [[ "$SUITE" != requeue ]]; then
+            node "../scripts/$SCRIPT"
+            exit 0
+          fi
+
+          set -o pipefail
+          node "../scripts/$SCRIPT" | tee "$RUNNER_TEMP/requeue.log"
+          slot=$(awk 'NF >= 2 && $(NF-1) == "--after-requeue" {print $NF}' "$RUNNER_TEMP/requeue.log")
+          [[ "$slot" =~ ^[1-9][0-9]*$ ]]
+          for phase in --after-requeue --after-call; do
+            kill "$server"
+            wait "$server" || true
+            start_server
+            node "../scripts/$SCRIPT" "$phase" "$slot"
           done
-          echo "::error::Demo accounts were not ready within 60 seconds"
-          exit 1
 
   frontend:
     name: Build / ${{ matrix.app }}

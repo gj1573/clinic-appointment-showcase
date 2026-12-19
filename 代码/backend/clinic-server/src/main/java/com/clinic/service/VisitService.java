@@ -4,6 +4,7 @@ import com.clinic.common.ApiException;
 import com.clinic.mapper.AppointmentMapper;
 import com.clinic.mapper.ClinicSlotMapper;
 import com.clinic.mapper.VisitMapper;
+import com.clinic.mapper.VisitMapper.Operation;
 import com.clinic.model.Appointment;
 import com.clinic.model.ClinicSlot;
 import com.clinic.model.SlotPeriod;
@@ -50,11 +51,15 @@ public class VisitService {
         owned(slots.findOwned(slot, doctor));
         Appointment current = null;
         List<Appointment> waiting = new ArrayList<>();
+        List<Appointment> missed = new ArrayList<>();
         for (Appointment row : appointments.activeQueue(doctor, slot)) {
-            if ("WAITING".equals(row.queue().status())) waiting.add(row);
-            else current = row;
+            switch (row.queue().status()) {
+                case "WAITING" -> waiting.add(row);
+                case "MISSED" -> missed.add(row);
+                case "CALLED", "IN_SERVICE" -> current = row;
+            }
         }
-        return new QueueView(current, waiting, List.of());
+        return new QueueView(current, waiting, missed);
     }
 
     public Appointment checkIn(long owner, long id) {
@@ -72,36 +77,78 @@ public class VisitService {
             return transaction.execute(tx -> {
                 owned(slots.lockById(slot));
                 ClinicSlot schedule = owned(slots.findOwned(slot, doctor));
-                Long previous = visits.called(doctor, key);
-                if (previous != null) return replay(doctor, slot, previous);
+                Operation previous = visits.doctorRequest(doctor, key);
+                if (previous != null) {
+                    if (!"CALL_NEXT".equals(previous.action()) || previous.slotId() != slot) throw keyConflict();
+                    return owned(appointments.findByDoctor(previous.appointmentId(), doctor));
+                }
                 LocalDateTime now = openTime(clock, schedule.date(), schedule.period());
                 if (visits.current(slot) != null) throw conflict("请先完成当前患者的就诊");
                 Long id = visits.head(slot);
                 if (id == null) throw conflict("暂无等待叫号的患者");
                 if (visits.call(id, now) != 1) throw conflict("候诊状态已变化，请刷新后重试");
-                visits.record(doctor, key, slot, id, now);
-                return owned(appointments.findByDoctor(id, doctor));
+                Appointment called = owned(appointments.findByDoctor(id, doctor));
+                visits.record(doctor, null, key, new Operation("CALL_NEXT", slot, id, called.queue().round()), now);
+                return called;
             });
         } catch (DuplicateKeyException duplicate) {
-            // 同一医生在不同排班并发复用同一键时，先整体回滚，再核对获胜请求。
-            Long previous = visits.called(doctor, key);
-            if (previous == null) throw duplicate;
-            return replay(doctor, slot, previous);
+            // 同一排班已串行化，跨排班抢占同一请求键时回滚整个操作。
+            if (visits.doctorRequest(doctor, key) != null) throw keyConflict();
+            throw duplicate;
         }
     }
 
-    private Appointment replay(long doctor, long slot, long id) {
-        Appointment row = owned(appointments.findByDoctor(id, doctor));
-        if (row.slotId() != slot) throw conflict("同一叫号请求键不能用于不同排班");
-        return row;
+    private static ApiException keyConflict() {
+        return conflict("同一请求键不能用于其他操作、目标或轮次");
     }
 
-    public Appointment see(long doctor, long id) {
+    public Appointment miss(long doctor, long id, String key, int round) {
+        return roundChange(() -> appointments.findByDoctor(id, doctor), doctor, null, key, round);
+    }
+
+    public Appointment requeue(long owner, long id, String key, int round) {
+        return roundChange(() -> appointments.findByOwner(id, owner), null, owner, key, round);
+    }
+
+    private Appointment roundChange(Supplier<Appointment> find, Long doctor, Long owner, String key, int round) {
+        boolean miss = doctor != null;
+        Supplier<Operation> lookup = () -> miss ? visits.doctorRequest(doctor, key) : visits.userRequest(owner, key);
+        try {
+            return change(find, row -> {
+                Operation op = new Operation(miss ? "MISS" : "REQUEUE", row.slotId(), row.id(), round);
+                Operation previous = lookup.get();
+                if (previous != null) {
+                    if (!op.equals(previous)) throw keyConflict();
+                    return row;
+                }
+                requireState(row, "BOOKED", miss ? "CALLED" : "MISSED",
+                        miss ? "仅已叫号的患者可以标记过号" : "仅过号后可以重新排队");
+                requireRound(row, round);
+                LocalDateTime now = openTime(clock, row.date(), row.period());
+                int changed = miss ? visits.miss(row.id(), round)
+                        : visits.requeue(row.id(), round, visits.nextSequence(row.slotId()));
+                if (changed != 1) throw conflict("候诊状态已变化，请刷新后重试");
+                visits.record(doctor, owner, key, op, now);
+                return owned(find.get());
+            });
+        } catch (DuplicateKeyException duplicate) {
+            if (lookup.get() != null) throw keyConflict();
+            throw duplicate;
+        }
+    }
+
+    static void requireRound(Appointment row, Integer round) {
+        if (round == null) throw new ApiException(HttpStatus.BAD_REQUEST, "请提供当前候诊轮次");
+        if (row.queue() == null || row.queue().round() != round) throw conflict("候诊轮次已变化，请刷新后重试");
+    }
+
+    public Appointment see(long doctor, long id, Integer round) {
         return change(() -> appointments.findByDoctor(id, doctor), row -> {
             if ("SEEN".equals(row.status())) return row;
+            requireRound(row, round);
             requireState(row, "BOOKED", "CALLED", "请先按候诊顺序叫号");
             LocalDateTime now = openTime(clock, row.date(), row.period());
-            if (appointments.finishBooking(id, "SEEN") != 1 || visits.start(id, now) != 1) {
+            if (appointments.finishBooking(id, "SEEN") != 1 || visits.start(id, round, now) != 1) {
                 throw conflict("接诊状态已变化，请刷新后重试");
             }
             return owned(appointments.findByDoctor(id, doctor));

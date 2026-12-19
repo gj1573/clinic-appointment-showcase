@@ -192,7 +192,7 @@ if (process.argv.includes('--legacy')) {
   const before = snapshot(slot)
   assert.equal(before.remaining, 1)
   setClock(date, '09:00:00')
-  assert.deepEqual(expect(await see(doc, seen.id), 200), seen)
+  assert.deepEqual(expect(await post(`${doctorPath}/${seen.id}/see`, doc), 200), seen)
   expect(await call(slot.id), 409)
   expect(await check(a, cancelled.id), 409)
   const arrived = expect(await check(a, booked.id), 200)

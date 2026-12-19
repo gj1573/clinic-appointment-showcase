@@ -41,8 +41,15 @@ public class DoctorAppointmentController {
 
     @PostMapping("/appointments/{id}/see")
     public Result<Appointment> see(@RequestAttribute(AuthInterceptor.CURRENT_IDENTITY) Identity identity,
-                                   @PathVariable("id") long id) {
-        return Result.success(visits.see(identity.id(), id));
+                                   @PathVariable("id") long id, @RequestBody(required = false) JsonNode body) {
+        return Result.success(visits.see(identity.id(), id, body == null ? null : VisitInput.round(body, 1)));
+    }
+
+    @PostMapping("/appointments/{id}/miss")
+    public Result<Appointment> miss(@RequestAttribute(AuthInterceptor.CURRENT_IDENTITY) Identity identity,
+                                    @PathVariable("id") long id, @RequestBody JsonNode body) {
+        VisitInput input = VisitInput.parse(body);
+        return Result.success(visits.miss(identity.id(), id, input.requestId(), input.round()));
     }
 
     @PostMapping("/appointments/{id}/complete")

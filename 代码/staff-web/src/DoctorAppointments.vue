@@ -4,9 +4,9 @@
       <h2 id="queue-title">当日预约名单</h2>
       <label>
         查看日期
-        <input v-model="date" type="date" :disabled="pendingId !== null" @change="changeDate" />
+        <input v-model="date" type="date" :disabled="pendingId !== null" @change="refresh" />
       </label>
-      <el-button size="small" :disabled="!date || loading || pendingId !== null" @click="load">
+      <el-button size="small" :disabled="!date || loading || pendingId !== null" @click="refresh">
         刷新名单
       </el-button>
     </div>
@@ -42,7 +42,7 @@
             {{ retryKeys[group.slotId] ? '重试上次叫号' : '叫下一位' }}
           </el-button>
         </div>
-        <div v-if="!group.current && !group.waiting.length" class="feedback">暂无候诊患者，签到后请刷新名单。</div>
+        <div v-if="!group.rows.length" class="feedback">暂无候诊患者，签到后请刷新名单。</div>
         <div v-else class="table-wrap">
           <table>
             <thead><tr><th>候诊号</th><th>预约号</th><th>就诊人</th><th>状态</th><th>操作</th></tr></thead>
@@ -51,16 +51,24 @@
                 <td>{{ row.queue.number }}</td>
                 <td>{{ row.id }}</td>
                 <td>{{ row.patientName }}</td>
-                <td>{{ status(row) }}</td>
+                <td>{{ status(row) }} · 第 {{ row.queue.round }} 轮</td>
                 <td>
                   <el-button v-if="row === group.current" type="primary" size="small"
                              :disabled="pendingId !== null" @click="advance(row)">
                     {{ row.queue.status === 'CALLED' ? '开始接诊' : '完成就诊' }}
                   </el-button>
+                  <el-button v-if="row === group.current && row.queue.status === 'CALLED'" size="small"
+                             :disabled="pendingId !== null" @click="miss(row)">标记过号</el-button>
                 </td>
               </tr>
             </tbody>
           </table>
+        </div>
+        <div v-if="group.missed.length" class="missed">
+          <strong>已过号 · 等待患者重新排队</strong>
+          <div v-for="row in group.missed" :key="row.id">
+            {{ row.patientName }} · 候诊号 {{ row.queue.number }} · 预约号 {{ row.id }} · 第 {{ row.queue.round }} 轮
+          </div>
         </div>
       </section>
     </div>
@@ -68,12 +76,12 @@
 </template>
 
 <script>
-import { listDoctorAppointments, visitQueue, callNext, seeAppointment, completeAppointment } from './api'
+import { listDoctorAppointments, visitQueue, callNext, seeAppointment, markMissed, completeAppointment } from './api'
 import { hospitalDate } from './hospitalDate'
 
 const labels = {
   WAITING: '等待叫号', CALLED: '已叫号', IN_SERVICE: '接诊中', COMPLETED: '已完成就诊',
-  BOOKED: '未签到', SEEN: '已接诊'
+  BOOKED: '未签到', SEEN: '已接诊', MISSED: '已过号'
 }
 
 export default {
@@ -90,7 +98,7 @@ export default {
     status(row) {
       return labels[row.queue ? row.queue.status : row.status]
     },
-    changeDate() {
+    refresh() {
       this.actionError = this.notice = ''
       this.load()
     },
@@ -106,8 +114,8 @@ export default {
         if (request !== this.requestVersion) return
         const slots = new Map(result.map(row => [row.slotId, row.startsAt.slice(11, 16)]))
         const groups = await Promise.all(Array.from(slots, async ([slotId, time]) => {
-          const { current, waiting } = await visitQueue(this.token, slotId)
-          return { slotId, time, current, waiting, rows: current ? [current, ...waiting] : waiting }
+          const { current, waiting, missed } = await visitQueue(this.token, slotId)
+          return { slotId, time, current, missed, rows: current ? [current, ...waiting] : waiting }
         }))
         if (request !== this.requestVersion) return
         this.appointments = result
@@ -121,23 +129,29 @@ export default {
       }
     },
     call({ slotId }) {
-      // 超时后保留请求键。即使另一窗口已完成接诊，重试也只会查回原人。
-      const key = this.retryKeys[slotId] || crypto.randomUUID()
+      this.withKey(slotId, slotId, key => callNext(this.token, slotId, key))
+    },
+    miss({ slotId, id, queue }) {
+      this.withKey(slotId, `miss:${id}:${queue.round}`, key => markMissed(this.token, id, queue.round, key))
+    },
+    // 结果未知时复用原键。过号重试限定在原预约、原轮次。
+    withKey(slotId, target, submit) {
       this.perform(slotId, async () => {
-        this.$set(this.retryKeys, slotId, key)
+        const key = this.retryKeys[target] || crypto.randomUUID()
+        this.$set(this.retryKeys, target, key)
         try {
-          const row = await callNext(this.token, slotId, key)
-          this.$delete(this.retryKeys, slotId)
+          const row = await submit(key)
+          this.$delete(this.retryKeys, target)
           return row
         } catch (failure) {
-          if (failure.status && failure.status < 500) this.$delete(this.retryKeys, slotId)
+          if (failure.status && failure.status < 500) this.$delete(this.retryKeys, target)
           throw failure
         }
       })
     },
     advance(row) {
       const action = row.queue.status === 'CALLED' ? seeAppointment : completeAppointment
-      this.perform(row.slotId, () => action(this.token, row.id))
+      this.perform(row.slotId, () => action(this.token, row.id, row.queue.round))
     },
     async perform(slotId, action) {
       if (this.pendingId !== null || this.loading) return
@@ -172,6 +186,7 @@ export default {
 .queue-header { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
 .arrival { margin-top: 28px; padding-top: 16px; border-top: 1px solid #b8cbc2; }
 .current { background: #f1faf6; font-weight: 600; }
+.missed { margin-top: 16px; padding: 12px 14px; background: #fff6e5; color: #78460e; line-height: 1.8; }
 .queue-header h3, .queue-header h2 { margin: 0 auto 0 0; }
 .queue-header label { display: flex; align-items: center; gap: 8px; color: #36544b; }
 .queue-header input {

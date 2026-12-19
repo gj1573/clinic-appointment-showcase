@@ -1,7 +1,11 @@
 package com.clinic.mapper;
 
+import org.apache.ibatis.annotations.Arg;
+import org.apache.ibatis.annotations.ConstructorArgs;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.ResultMap;
+import org.apache.ibatis.annotations.Results;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
 
@@ -25,18 +29,45 @@ public interface VisitMapper {
             """)
     Long head(long slot);
 
-    @Select("""
-            SELECT appointment_id FROM call_request
-            WHERE doctor_id = #{doctor} AND request_id = #{key} AND action = 'CALL_NEXT'
-            """)
-    Long called(@Param("doctor") long doctor, @Param("key") String key);
+    record Operation(String action, long slotId, long appointmentId, int roundNo) {}
+
+    String OPERATION = "SELECT action, slot_id, appointment_id, round_no FROM call_request ";
+
+    @Select(OPERATION + "WHERE doctor_id = #{doctor} AND request_id = #{key}")
+    @Results(id = "operation")
+    @ConstructorArgs({
+            @Arg(column = "action", javaType = String.class),
+            @Arg(column = "slot_id", javaType = long.class),
+            @Arg(column = "appointment_id", javaType = long.class),
+            @Arg(column = "round_no", javaType = int.class)
+    })
+    Operation doctorRequest(@Param("doctor") long doctor, @Param("key") String key);
+
+    @Select(OPERATION + "WHERE user_id = #{user} AND request_id = #{key}")
+    @ResultMap("operation")
+    Operation userRequest(@Param("user") long user, @Param("key") String key);
 
     @Insert("""
-            INSERT INTO call_request (doctor_id, request_id, action, slot_id, appointment_id, created_at)
-            VALUES (#{doctor}, #{key}, 'CALL_NEXT', #{slot}, #{id}, #{now})
+            INSERT INTO call_request (doctor_id, user_id, request_id, action, slot_id, appointment_id, round_no, created_at)
+            VALUES (#{doctor}, #{user}, #{key}, #{op.action}, #{op.slotId}, #{op.appointmentId}, #{op.roundNo}, #{now})
             """)
-    void record(@Param("doctor") long doctor, @Param("key") String key, @Param("slot") long slot,
-                @Param("id") long id, @Param("now") LocalDateTime now);
+    void record(@Param("doctor") Long doctor, @Param("user") Long user, @Param("key") String key,
+                @Param("op") Operation operation, @Param("now") LocalDateTime now);
+
+    @Select("SELECT MAX(sort_seq) + 1 FROM visit_queue WHERE slot_id = #{slot}")
+    long nextSequence(long slot);
+
+    @Update("""
+            UPDATE visit_queue SET status = 'MISSED'
+            WHERE appointment_id = #{id} AND status = 'CALLED' AND round_no = #{round}
+            """)
+    int miss(@Param("id") long id, @Param("round") int round);
+
+    @Update("""
+            UPDATE visit_queue SET status = 'WAITING', sort_seq = #{seq}, round_no = round_no + 1, called_at = NULL
+            WHERE appointment_id = #{id} AND status = 'MISSED' AND round_no = #{round}
+            """)
+    int requeue(@Param("id") long id, @Param("round") int round, @Param("seq") long sequence);
 
     @Update("""
             UPDATE visit_queue SET status = 'CALLED', called_at = #{now}
@@ -46,9 +77,9 @@ public interface VisitMapper {
 
     @Update("""
             UPDATE visit_queue SET status = 'IN_SERVICE', started_at = #{now}
-            WHERE appointment_id = #{id} AND status = 'CALLED'
+            WHERE appointment_id = #{id} AND status = 'CALLED' AND round_no = #{round}
             """)
-    int start(@Param("id") long id, @Param("now") LocalDateTime now);
+    int start(@Param("id") long id, @Param("round") int round, @Param("now") LocalDateTime now);
 
     @Update("""
             UPDATE visit_queue SET status = 'COMPLETED', completed_at = #{now}

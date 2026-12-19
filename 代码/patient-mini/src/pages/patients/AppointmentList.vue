@@ -24,8 +24,14 @@
             <text>{{ label(appointment) }}</text>
           </view>
           <view v-if="detailId" class="muted">
-            签到时间 {{ appointment.queue.checkedInAt.slice(11, 19) }} · {{ hints[appointment.queue.status] }}
+            签到时间 {{ appointment.queue.checkedInAt.slice(11, 19) }} · 第 {{ appointment.queue.round }} 轮
           </view>
+          <view v-if="detailId" class="muted">
+            {{ hints[appointment.queue.status] }}
+          </view>
+          <button v-if="detailId && appointment.queue.status === 'MISSED'" class="primary"
+                  :disabled="busyId !== null" :loading="busyId === appointment.id"
+                  @tap="submitArrival(appointment)">重新排队</button>
         </view>
         <button v-if="!detailId" class="primary" :disabled="busyId !== null" @tap="open(appointment.id)">
           预约详情
@@ -33,7 +39,7 @@
         <template v-if="appointment.status === 'BOOKED' && !appointment.queue">
           <view v-if="detailId" class="muted">请在排班当天开诊后签到，开诊前可取消预约。</view>
           <button v-if="detailId" class="primary" :loading="busyId !== null" :disabled="busyId !== null"
-                  @tap="submitCheckIn(appointment.id)">到院签到</button>
+                  @tap="submitArrival(appointment)">到院签到</button>
         </template>
         <button v-if="!detailId && appointment.status === 'BOOKED' && !appointment.queue" class="secondary"
                 :disabled="busyId !== null" :loading="busyId === appointment.id"
@@ -42,7 +48,7 @@
         </button>
       </view>
     </template>
-    <button class="secondary" :disabled="loading || busyId !== null" @tap="refresh">
+    <button class="secondary" :disabled="loading || busyId !== null" @tap="open(detailId)">
       {{ error ? '重新加载' : detailId ? '刷新详情' : '刷新预约' }}
     </button>
     <button v-if="detailId" class="secondary" :disabled="busyId !== null" @tap="open(null)">返回预约列表</button>
@@ -51,7 +57,8 @@
 
 <script setup>
 import { onMounted, onUnmounted, ref } from 'vue'
-import { appointmentDetail, cancelAppointment, checkIn, listAppointments } from '../../api'
+import { appointmentDetail, cancelAppointment, checkIn, listAppointments, requeue } from '../../api'
+import { newRequestId } from '../../requestId'
 
 // 查询当前账号的预约、展示业务状态，并发起取消。
 const props = defineProps({ token: { type: String, required: true } })
@@ -65,10 +72,11 @@ const busyId = ref(null)
 const detailId = ref(null)
 const statusLabel = {
   BOOKED: '已预约', CANCELLED: '已取消', SEEN: '已接诊',
-  WAITING: '等待叫号', CALLED: '已叫号', IN_SERVICE: '接诊中', COMPLETED: '已完成就诊'
+  WAITING: '等待叫号', CALLED: '已叫号', MISSED: '已过号', IN_SERVICE: '接诊中', COMPLETED: '已完成就诊'
 }
 const hints = {
   WAITING: '请留意叫号，刷新查看进度', CALLED: '请前往诊室',
+  MISSED: '您错过了本轮叫号。到达诊室后可重新排队，保留原候诊号，排在当前队尾。',
   IN_SERVICE: '医生已开始接诊', COMPLETED: '本次就诊已结束'
 }
 const label = row => statusLabel[row.queue?.status || row.status]
@@ -104,21 +112,33 @@ async function refresh() {
   }
 }
 
-async function submitCheckIn(id) {
+const retryKeys = new Map()
+async function submitArrival({ id, queue }) {
   if (busyId.value !== null || loading.value) return
+  const target = queue && `${id}:${queue.round}`
   busyId.value = id
   notice.value = actionError.value = ''
   try {
-    const row = await checkIn(props.token, id)
-    if (active) appointments.value = [row]
+    if (queue) {
+      const key = retryKeys.get(target) || await newRequestId()
+      if (!active) return
+      retryKeys.set(target, key)
+      await requeue(props.token, id, queue.round, key)
+      retryKeys.delete(target)
+    } else {
+      await checkIn(props.token, id)
+    }
   } catch (failure) {
     if (!active) return
-    if (failure.status === 401) emit('expired', failure.message)
-    else {
-      actionError.value = failure.message
-      await refresh()
+    if (failure.status === 401) {
+      busyId.value = null
+      emit('expired', failure.message)
+      return
     }
+    if (failure.status && failure.status < 500) retryKeys.delete(target)
+    actionError.value = failure.message
   } finally {
+    if (active && busyId.value === id) await refresh()
     busyId.value = null
   }
 }

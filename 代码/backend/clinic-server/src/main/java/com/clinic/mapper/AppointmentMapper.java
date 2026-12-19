@@ -80,7 +80,7 @@ public interface AppointmentMapper {
 
     @Select(APPOINTMENTS + """
             WHERE s.doctor_id = #{doctorId} AND a.slot_id = #{slotId}
-              AND q.status IN ('WAITING', 'CALLED', 'IN_SERVICE')
+              AND q.status IN ('WAITING', 'CALLED', 'IN_SERVICE', 'MISSED')
             ORDER BY q.sort_seq, q.id
             """)
     @ResultMap("appointment")

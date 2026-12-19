@@ -65,7 +65,7 @@ function call(method, path, token, body) {
 const get = (path, token) => call('GET', path, token)
 const post = (path, token, body) => call('POST', path, token, body)
 const cancel = (token, id) => post(`${patientPath}/${id}/cancel`, token)
-const see = (token, id) => post(`${doctorPath}/${id}/see`, token)
+const see = (token, id, round = 1) => post(`${doctorPath}/${id}/see`, token, { round })
 const queue = (token, date) => get(`${doctorPath}?date=${date}`, token)
 
 function expect(response, http) {

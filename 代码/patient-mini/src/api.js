@@ -75,3 +75,7 @@ export function appointmentDetail(token, id) {
 export function checkIn(token, id) {
   return request(`/api/user/appointments/${id}/check-in`, { token, method: 'POST' })
 }
+
+export function requeue(token, id, round, requestId) {
+  return request(`/api/user/appointments/${id}/requeue`, { token, method: 'POST', data: { round, requestId } })
+}
