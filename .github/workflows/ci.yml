@@ -24,6 +24,9 @@ jobs:
           - suite: consultation
             database: clinic_ch04_ci
             script: verify-ch04.mjs
+          - suite: visit-queue
+            database: clinic_ch06_ci
+            script: verify-ch06.mjs
     services:
       mysql:
         image: mysql:8.0
@@ -61,7 +64,7 @@ jobs:
         env:
           CLINIC_TEST_DB_NAME: ${{ matrix.database }}
           CLINIC_TEST_DB_PORT: ${{ job.services.mysql.ports[3306] }}
-          CLINIC_TEST_API: http://127.0.0.1:8091
+          CLINIC_PORT: '18096'
           CLINIC_TEST_CLOCK_FILE: ${{ runner.temp }}/clinic-clock.txt
           CLINIC_DB_USER: root
           CLINIC_DB_PASSWORD: ci-only
@@ -69,6 +72,7 @@ jobs:
           SUITE: ${{ matrix.suite }}
           SCRIPT: ${{ matrix.script }}
         run: |
+          export CLINIC_TEST_API="http://127.0.0.1:$CLINIC_PORT"
           export MYSQL_PWD="$CLINIC_DB_PASSWORD"
           export CLINIC_DB_URL="jdbc:mysql://127.0.0.1:$CLINIC_TEST_DB_PORT/$CLINIC_TEST_DB_NAME?connectionTimeZone=Asia%2FShanghai"
           export CLINIC_JWT_SECRET="$(openssl rand -hex 32)"
@@ -76,7 +80,7 @@ jobs:
           export CLINIC_TEST_ADMIN_PASSWORD="$CLINIC_DEMO_PASSWORD"
 
           cd clinic-server
-          if [[ "$SUITE" == consultation ]]; then
+          if [[ "$SUITE" == consultation || "$SUITE" == visit-queue ]]; then
             echo '2035-01-01T08:55:00+08:00' > "$CLINIC_TEST_CLOCK_FILE"
             java -Dloader.path=target/test-classes/ -Dloader.main=com.clinicacceptance.Chapter04Application \
               -cp target/clinic-server-*.jar org.springframework.boot.loader.PropertiesLauncher &
