@@ -154,7 +154,7 @@ public class VisitService {
             requireRound(row, round);
             requireState(row, "BOOKED", "CALLED", "请先按候诊顺序叫号");
             LocalDateTime now = openTime(clock, row.date(), row.period());
-            if (appointments.finishBooking(id, "SEEN") != 1 || visits.start(id, round, now) != 1) {
+            if (appointments.startVisit(id) != 1 || visits.start(id, round, now) != 1) {
                 throw conflict("接诊状态已变化，请刷新后重试");
             }
             return owned(appointments.findByDoctor(id, doctor));

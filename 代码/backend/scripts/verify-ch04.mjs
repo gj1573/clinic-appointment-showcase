@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import {
   requireSandbox, mysql, get, post, expect, snapshot, setClock, locked, waitForLocks,
-  nextDate, followingDay, staff, patient, fixture, db, patientPath, doctorPath, cancel, see, queue, terminal, report
+  nextDate, followingDay, staff, patient, fixture, db, patientPath, doctorPath, cancel, see, queue, report
 } from './acceptance.mjs'
 
 requireSandbox('04')
@@ -40,6 +40,15 @@ async function callFirst(slot, row, doctor = doctorA) {
   return { ...called, status: 'SEEN', queue: { ...called.queue, status: 'IN_SERVICE' } }
 }
 
+function patientCancellation(row, time = '08:00:00') {
+  return { ...row, status: 'CANCELLED', cancelledBy: 'PATIENT', cancelReason: null,
+    cancelledAt: row.date + 'T' + time + '+08:00' }
+}
+
+function terminal(response, row, time) {
+  assert.deepEqual(expect(response, 200), patientCancellation(row, time))
+}
+
 const d1Date = nextDate()
 setClock(d1Date, '08:00:00')
 const d1 = await publish(d1Date)
@@ -51,7 +60,7 @@ const sequential = [await cancel(a, booked.id), await cancel(a, booked.id)]
 // 重复取消后对照数据库余号，确保只有一次回补。
 const retries = await Promise.all(Array.from({ length: 8 }, () => cancel(a, booked.id)))
 const replay = await post(patientPath, a, original)
-for (const response of [...sequential, ...retries, replay]) terminal(response, booked, 'CANCELLED')
+for (const response of [...sequential, ...retries, replay]) terminal(response, booked)
 const refilled = report('D1 连续取消、并发重试、原请求键', d1, d1Before,
   [...sequential, ...retries, replay], [booked.id])
 assert.equal(refilled.remaining, 1)
@@ -60,7 +69,7 @@ const rebooked = expect(rebooking, 200)
 assert.notEqual(rebooked.id, booked.id)
 assert.equal(rebooked.status, 'BOOKED')
 const patientList = expect(await get(patientPath, a), 200)
-assert.deepEqual(patientList.find(row => row.id === booked.id), { ...booked, status: 'CANCELLED' })
+assert.deepEqual(patientList.find(row => row.id === booked.id), patientCancellation(booked))
 assert.deepEqual(patientList.find(row => row.id === rebooked.id), rebooked)
 assert.equal(report('D1 换键重约', d1, refilled, [rebooking], [booked.id, rebooked.id]).remaining, 0)
 
@@ -77,7 +86,7 @@ await locked('appointment', d1Old.id, async release => {
   await waitForLocks('clinic_slot', d1Race.id, 5)
   await release()
   const outcomes = await Promise.all(cancellations)
-  for (const response of outcomes) terminal(response, d1Old, 'CANCELLED')
+  for (const response of outcomes) terminal(response, d1Old)
   const response = await newBooking
   const newRecord = expect(response, 200)
   assert.notEqual(newRecord.id, d1Old.id)
@@ -110,7 +119,7 @@ for (const [response, status] of denied) expect(response, status)
 assert.deepEqual(report('D2 权限拒绝', d2am, d2Before, denied.map(([response]) => response), [own.id, waiting.id]), d2Before)
 assert.deepEqual(expect(await queue(doctorA.token, d2Date), 200).map(row => row.id), [own.id, waiting.id, pm.id])
 const cancelled = await cancel(a, pm.id)
-terminal(cancelled, pm, 'CANCELLED')
+terminal(cancelled, pm)
 setClock(d2Date, '09:00:00')
 assert.deepEqual(await arrivals(d2am), { current: null, waiting: [], missed: [] })
 const arrived = expect(await checkIn(own.id), 200)
@@ -141,10 +150,10 @@ expect(tooEarly, 409)
 expect(await checkIn(early.id), 409)
 expect(await callNext(beforeStart), 409)
 const earlyCancel = await cancel(a, early.id)
-terminal(earlyCancel, early, 'CANCELLED')
+terminal(earlyCancel, early, '08:59:59')
 setClock(boundaryDate, '09:00:00')
 const cancelReplay = await cancel(a, early.id)
-terminal(cancelReplay, early, 'CANCELLED')
+terminal(cancelReplay, early, '08:59:59')
 const seeCancelled = await see(doctorA.token, early.id)
 expect(seeCancelled, 409)
 assert.equal(report('D3 08:59:59 取消，跨窗重试', beforeStart, { remaining: 0 },
@@ -201,7 +210,7 @@ for (const winner of ['CANCELLED', 'SEEN']) {
     let expected
     if (cancelWins) {
       assert.equal(mysql(`SELECT COUNT(*) FROM visit_queue WHERE appointment_id=${appointment.id}`), '0')
-      expected = { ...appointment, status: winner }
+      expected = patientCancellation(appointment, '08:59:59')
       assert.deepEqual(result, expected)
     } else {
       assert.equal(result.queue.status, 'WAITING')

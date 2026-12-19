@@ -60,7 +60,7 @@
       <div v-else-if="!slots.length" class="feedback">当天尚未发布排班。</div>
       <div v-else class="table-wrap">
         <table>
-          <thead><tr><th>医生</th><th>科室</th><th>就诊时段</th><th>容量</th><th>余号</th><th>状态</th></tr></thead>
+          <thead><tr><th>医生</th><th>科室</th><th>就诊时段</th><th>容量</th><th>余号</th><th>状态</th><th>操作</th></tr></thead>
           <tbody>
             <tr v-for="slot in slots" :key="slot.id">
               <td>{{ slot.doctorName }}</td>
@@ -69,15 +69,21 @@
               <td>{{ slot.capacity }}</td>
               <td>{{ slot.remaining }}</td>
               <td>
-                <span v-if="hasEnded(slot)">已收诊</span>
+                <strong v-if="slot.status === 'SUSPENDED'" class="error">已停诊</strong>
+                <span v-else-if="hasEnded(slot)">已收诊</span>
                 <span v-else-if="hasStarted(slot)">已开始</span>
                 <span v-else-if="slot.remaining === 0">已约满</span>
-                <span v-if="slot.remaining > 0 && !hasStarted(slot)">可预约</span>
+                <span v-else>可预约</span>
+              </td>
+              <td>
+                <el-button size="small" @click="selected = slot">排班详情</el-button>
               </td>
             </tr>
           </tbody>
         </table>
       </div>
+      <suspension-panel v-if="selected" :key="selected.id" :slot="selected" :token="token"
+                        @expired="$emit('expired', $event)" @suspended="markSuspended" @close="selected = null" />
     </section>
   </div>
 </template>
@@ -85,9 +91,11 @@
 <script>
 import { listAdminSlots, listDoctors, publishSlot } from './api'
 import { hospitalDate } from './hospitalDate'
+import SuspensionPanel from './SuspensionPanel.vue'
 
 // 管理员发布排班并按日查看余号。发布表单日期和列表筛选日期各自维护。
 export default {
+  components: { SuspensionPanel },
   props: { token: { type: String, required: true } },
   data() {
     const today = hospitalDate()
@@ -96,6 +104,7 @@ export default {
       viewDate: today,
       doctors: [],
       slots: [],
+      selected: null,
       doctorsLoading: true,
       slotsLoading: true,
       publishing: false,
@@ -117,6 +126,13 @@ export default {
     clearInterval(this.clockTimer)
   },
   methods: {
+    markSuspended(id) {
+      const slot = this.slots.find(item => item.id === id)
+      if (slot) {
+        slot.status = 'SUSPENDED'
+        slot.remaining = slot.capacity
+      }
+    },
     async loadDoctors() {
       this.doctorsLoading = true
       this.doctorsError = ''
@@ -135,6 +151,7 @@ export default {
       this.slotsLoading = !!this.viewDate
       this.slotsError = ''
       this.slots = []
+      this.selected = null
       if (!this.viewDate) return
       try {
         const slots = await listAdminSlots(this.token, this.viewDate)

@@ -75,7 +75,7 @@ public class ClinicSlotService {
         List<ClinicSlot> schedule = slots.listByDepartment(departmentId, ClinicDate.parse(date));
         // 患者端只展示未开始的排班。余号为零的排班仍会返回，便于页面展示约满状态。
         Instant now = clock.instant();
-        return schedule.stream().filter(slot -> slot.startsAt().toInstant().isAfter(now)).toList();
+        return schedule.stream().filter(slot -> slot.openBeforeStart(now)).toList();
     }
 
     private static SlotPeriod parsePeriod(String value) {

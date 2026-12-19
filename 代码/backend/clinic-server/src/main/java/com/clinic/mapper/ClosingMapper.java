@@ -22,7 +22,7 @@ public interface ClosingMapper {
 
     @Select("""
             SELECT id FROM clinic_slot
-            WHERE closed_at IS NULL AND period=#{period} AND service_date<=#{through} AND id>#{after}
+            WHERE status='OPEN' AND closed_at IS NULL AND period=#{period} AND service_date<=#{through} AND id>#{after}
             ORDER BY id LIMIT #{limit}
             """)
     List<Long> candidates(@Param("period") SlotPeriod period, @Param("through") LocalDate through,
@@ -30,7 +30,7 @@ public interface ClosingMapper {
 
     @Select("""
             SELECT service_date FROM clinic_slot
-            WHERE id=#{slot} AND period=#{period} AND closed_at IS NULL FOR UPDATE
+            WHERE id=#{slot} AND period=#{period} AND status='OPEN' AND closed_at IS NULL FOR UPDATE
             """)
     LocalDate lockUnclosed(@Param("slot") long slot, @Param("period") SlotPeriod period);
 

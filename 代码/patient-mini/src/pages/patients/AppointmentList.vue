@@ -18,6 +18,12 @@
         </view>
         <view class="muted">就诊人 {{ appointment.patientName }}</view>
         <view class="muted">预约号 {{ appointment.id }}</view>
+        <view v-if="appointment.cancelledBy === 'ADMIN'" class="suspension">
+          <view>停诊原因：{{ appointment.cancelReason }}</view>
+          <view v-if="appointment.cancelledAt" class="muted">取消时间 {{ appointment.cancelledAt.slice(0, 19).replace('T', ' ') }}</view>
+          <button v-if="detailId" class="primary" @tap="emit('reselect')">重新选号</button>
+        </view>
+        <view v-else-if="detailId && appointment.cancelledBy === 'PATIENT'" class="muted">您已主动取消本次预约。</view>
         <view v-if="detailId && appointment.ended && appointment.status === 'BOOKED'" class="muted">
           {{ attendanceHints[appointment.attendance] || '本场已收诊，暂无到院结论。请刷新查看或联系门诊。' }}
         </view>
@@ -64,15 +70,15 @@ import { appointmentDetail, cancelAppointment, checkIn, listAppointments, requeu
 import { newRequestId } from '../../requestId'
 
 // 查询当前账号的预约、展示业务状态，并发起取消。
-const props = defineProps({ token: { type: String, required: true } })
-const emit = defineEmits(['expired', 'cancel-start'])
+const props = defineProps({ token: { type: String, required: true }, initialId: Number })
+const emit = defineEmits(['expired', 'cancel-start', 'reselect'])
 const appointments = ref([])
 const loading = ref(true)
 const error = ref('')
 const actionError = ref('')
 const notice = ref('')
 const busyId = ref(null)
-const detailId = ref(null)
+const detailId = ref(props.initialId || null)
 const statusLabel = {
   NO_SHOW: '未到诊', REVIEW_REQUIRED: '待核对', REVIEWED: '已核对',
   BOOKED: '已预约', CANCELLED: '已取消', SEEN: '已接诊',
@@ -84,6 +90,7 @@ const attendanceHints = {
   REVIEWED: '医生已核对本次到院记录。如需进一步帮助，请联系门诊。'
 }
 function summary(row) {
+  if (row.cancelledBy === 'ADMIN') return '停诊取消'
   if (row.attendance) return statusLabel[row.attendance]
   return row.ended && row.status === 'BOOKED' ? '已收诊' : statusLabel[row.status]
 }
@@ -209,6 +216,8 @@ async function submitCancellation(id) {
 .status { color: #0e6a59; font-size: 26rpx; }
 .muted { color: #526962; font-size: 27rpx; margin-top: 8rpx; }
 .error { color: #a32626; font-size: 27rpx; }
+.suspension { margin-top: 16rpx; padding: 20rpx; border-radius: 12rpx; background: #fff5e8; color: #834519;
+  font-size: 28rpx; white-space: pre-wrap; overflow-wrap: anywhere; }
 button { margin: 18rpx 0 0; border-radius: 12rpx; padding: 0 20rpx; font-size: 25rpx; }
 button::after { border: 0; }
 .ticket { margin-top: 16rpx; padding: 20rpx; border-radius: 12rpx; background: #edf5f0; color: #135b4e; font-weight: 600; }

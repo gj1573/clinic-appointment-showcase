@@ -20,7 +20,7 @@ public interface AppointmentMapper {
             SELECT a.id, a.patient_id, p.display_name AS patient_name, a.slot_id,
                    doctor.name AS doctor_name, d.name AS department_name,
                    s.service_date, s.period, a.status, a.attendance, s.closed_at IS NOT NULL AS ended,
-                   q.queue_no, q.status AS queue_status, q.round_no, q.checked_in_at
+                   q.queue_no, q.status AS queue_status, q.round_no, q.checked_in_at, a.cancelled_by, a.cancel_reason, a.cancelled_at
             FROM appointment a
             LEFT JOIN visit_queue q ON q.appointment_id = a.id
             JOIN patient_profile p ON p.id = a.patient_id
@@ -54,7 +54,10 @@ public interface AppointmentMapper {
             @Arg(column = "queue_no", javaType = Integer.class),
             @Arg(column = "queue_status", javaType = String.class),
             @Arg(column = "round_no", javaType = Integer.class),
-            @Arg(column = "checked_in_at", javaType = java.time.LocalDateTime.class)
+            @Arg(column = "checked_in_at", javaType = java.time.LocalDateTime.class),
+            @Arg(column = "cancelled_by", javaType = String.class),
+            @Arg(column = "cancel_reason", javaType = String.class),
+            @Arg(column = "cancelled_at", javaType = java.time.LocalDateTime.class)
     })
     Appointment findByRequest(@Param("ownerUserId") long ownerUserId, @Param("requestId") String requestId);
 
@@ -88,9 +91,15 @@ public interface AppointmentMapper {
     @ResultMap("appointment")
     List<Appointment> activeQueue(@Param("doctorId") long doctorId, @Param("slotId") long slotId);
 
+    @Update("""
+            UPDATE appointment SET status='CANCELLED', cancelled_by='PATIENT', cancelled_at=#{now}
+            WHERE id=#{id} AND status='BOOKED'
+            """)
+    int cancel(@Param("id") long id, @Param("now") java.time.LocalDateTime now);
+
     // 只有已预约状态能进入终态，受影响行数用于判断本次是否完成转换。
-    @Update("UPDATE appointment SET status = #{status} WHERE id = #{id} AND status = 'BOOKED'")
-    int finishBooking(@Param("id") long id, @Param("status") String status);
+    @Update("UPDATE appointment SET status = 'SEEN' WHERE id = #{id} AND status = 'BOOKED'")
+    int startVisit(long id);
 
     @Update("""
             UPDATE appointment SET attendance='REVIEWED', reviewed_by=#{doctor}, reviewed_at=#{now}, review_note=#{note}

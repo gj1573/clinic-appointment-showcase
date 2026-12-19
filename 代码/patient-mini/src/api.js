@@ -64,6 +64,10 @@ export function listAppointments(token) {
   return request('/api/user/appointments', { token })
 }
 
+export function listNotifications(token) {
+  return request('/api/user/notifications', { token })
+}
+
 export function cancelAppointment(token, id) {
   return request(`/api/user/appointments/${id}/cancel`, { token, method: 'POST' })
 }

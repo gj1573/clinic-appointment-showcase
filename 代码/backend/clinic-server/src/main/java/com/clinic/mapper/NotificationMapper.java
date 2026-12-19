@@ -1,0 +1,73 @@
+package com.clinic.mapper;
+
+import org.apache.ibatis.annotations.*;
+
+import java.time.LocalDateTime;
+import java.util.List;
+
+public interface NotificationMapper {
+    record Counts(int sent, int pending, int failed, String failureReason) {}
+
+    @Select("""
+            SELECT COUNT(IF(status='SENT',1,NULL)), COUNT(IF(status='PENDING',1,NULL)),
+                   COUNT(IF(status='FAILED',1,NULL)), MAX(IF(status='FAILED',last_error,NULL))
+            FROM notification_event WHERE slot_id=#{slot} AND event='SLOT_SUSPENDED'
+            """)
+    Counts counts(long slot);
+
+    @Update("""
+            UPDATE notification_event SET status='PENDING', next_retry_at=#{now}
+            WHERE slot_id=#{slot} AND event='SLOT_SUSPENDED' AND status='FAILED'
+            """)
+    int retry(@Param("slot") long slot, @Param("now") LocalDateTime now);
+
+    record Message(long id, String event, long appointmentId, String content, LocalDateTime sentAt) {}
+
+    @Select("""
+            SELECT e.id, e.event, e.appointment_id, e.content, n.sent_at
+            FROM notification_event e JOIN notification n ON n.event_id=e.id
+            WHERE e.recipient_id=#{owner} AND e.status='SENT'
+            ORDER BY n.sent_at DESC, e.id DESC
+            """)
+    @ConstructorArgs({
+            @Arg(column = "id", javaType = long.class),
+            @Arg(column = "event", javaType = String.class),
+            @Arg(column = "appointment_id", javaType = long.class),
+            @Arg(column = "content", javaType = String.class),
+            @Arg(column = "sent_at", javaType = LocalDateTime.class)
+    })
+    List<Message> inbox(long owner);
+
+    record Job(long id, int attempts) {}
+
+    @Select("""
+            SELECT id, attempts FROM notification_event
+            WHERE status IN ('PENDING','FAILED') AND next_retry_at<=#{now}
+            ORDER BY next_retry_at, id LIMIT 50
+            """)
+    @ConstructorArgs({
+            @Arg(column = "id", javaType = long.class),
+            @Arg(column = "attempts", javaType = int.class)
+    })
+    List<Job> due(LocalDateTime now);
+
+    @Select("""
+            SELECT id FROM notification_event WHERE id=#{id} AND status IN ('PENDING','FAILED')
+              AND attempts=#{attempts} AND next_retry_at<=#{now} FOR UPDATE SKIP LOCKED
+            """)
+    Long claim(@Param("id") long id, @Param("attempts") int attempts, @Param("now") LocalDateTime now);
+
+    @Insert("INSERT INTO notification(event_id,sent_at) VALUES(#{id},#{now})")
+    int deliver(@Param("id") long id, @Param("now") LocalDateTime now);
+
+    @Update("UPDATE notification_event SET status='SENT', attempts=attempts+1, next_retry_at=NULL WHERE id=#{id}")
+    int sent(long id);
+
+    @Update("""
+            UPDATE notification_event SET status='FAILED', attempts=attempts+1,
+                last_error=#{error}, next_retry_at=#{retry}
+            WHERE id=#{id} AND status IN ('PENDING','FAILED') AND attempts=#{attempts}
+            """)
+    int failed(@Param("id") long id, @Param("attempts") int attempts,
+               @Param("error") String error, @Param("retry") LocalDateTime retry);
+}

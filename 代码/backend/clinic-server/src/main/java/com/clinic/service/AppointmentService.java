@@ -66,10 +66,11 @@ public class AppointmentService {
             }
             Appointment current = requireOwned(appointments.findByOwner(id, ownerUserId));
             if (!"BOOKED".equals(current.status())) return cancelResult(current);
-            if (current.ended() || current.queue() != null || !clock.instant().isBefore(current.startsAt().toInstant())) {
+            var now = clock.instant();
+            if (current.ended() || current.queue() != null || !now.isBefore(current.startsAt().toInstant())) {
                 throw new ApiException(HttpStatus.CONFLICT, "该时段已开始，无法取消预约");
             }
-            int changed = appointments.finishBooking(current.id(), "CANCELLED");
+            int changed = appointments.cancel(current.id(), LocalDateTime.ofInstant(now, SlotPeriod.HOSPITAL_ZONE));
             // 只有本次成功取消的一方才补回余号。回补异常会使状态更新一并回滚。
             if (changed == 1 && slots.returnOne(current.slotId()) != 1) {
                 throw new IllegalStateException("取消预约后无法回补排班余号 " + current.slotId());
@@ -114,6 +115,12 @@ public class AppointmentService {
                 // 先对排班父行加排他锁，避免并发插入预约后再升级各自持有的外键共享锁。
                 if (slots.lockById(slotId) == null) {
                     throw new ApiException(HttpStatus.NOT_FOUND, "排班不存在");
+                }
+                if (!"OPEN".equals(slots.findById(slotId).status())) {
+                    // 首次查键后可能已有同键请求提交，随后整场停诊。
+                    Appointment committed = appointments.findByRequest(ownerUserId, requestId);
+                    if (committed != null) return replay(committed, patientId, slotId);
+                    throw new ApiException(HttpStatus.CONFLICT, "该排班已停诊，请重新选号");
                 }
                 appointments.insert(ownerUserId, patientId, slotId, requestId);
                 // 扣号条件不满足时抛异常，让前面插入的预约随事务回滚。

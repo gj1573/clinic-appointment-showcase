@@ -42,6 +42,18 @@ export function publishSlot(token, body) {
   return request('/api/admin/slots', { method: 'POST', token, body })
 }
 
+export function suspension(token, id) {
+  return request(`/api/admin/slots/${id}/suspension`, { token })
+}
+
+export function suspendSlot(token, id, reason) {
+  return request(`/api/admin/slots/${id}/suspend`, { method: 'POST', token, body: { reason } })
+}
+
+export function retryNotifications(token, id) {
+  return request(`/api/admin/slots/${id}/suspension/retry`, { method: 'POST', token })
+}
+
 export function listDoctorAppointments(token, date) {
   return request('/api/doctor/appointments?date=' + encodeURIComponent(date), { token })
 }

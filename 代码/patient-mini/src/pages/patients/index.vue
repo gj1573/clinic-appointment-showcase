@@ -34,8 +34,11 @@
         <button class="small" :class="section === 'slots' ? 'tab-active' : 'secondary'" @tap="showSlots()">
           排班查询
         </button>
-        <button class="small" :class="section === 'appointments' ? 'tab-active' : 'secondary'" @tap="section = 'appointments'">
+        <button class="small" :class="section === 'appointments' ? 'tab-active' : 'secondary'" @tap="showAppointments()">
           我的预约
+        </button>
+        <button class="small" :class="section === 'inbox' ? 'tab-active' : 'secondary'" @tap="section = 'inbox'">
+          站内信
         </button>
         <button class="small" :class="section === 'patients' ? 'tab-active' : 'secondary'" @tap="section = 'patients'">
           我的就诊人
@@ -46,9 +49,11 @@
         <view v-if="slotNotice" class="card error" role="alert">{{ slotNotice }}</view>
         <slot-search :token="token" :visible="section === 'slots'" @expired="signOut" @select="selectSlot" />
       </view>
+      <notification-list v-if="section === 'inbox'" :token="token" @expired="signOut" @open="showAppointments" />
       <template v-if="section === 'appointments'">
         <view v-if="bookingNotice" class="card success" role="status">{{ bookingNotice }}</view>
-        <appointment-list :token="token" @expired="signOut" @cancel-start="bookingNotice = ''" />
+        <appointment-list :key="appointmentId" :initial-id="appointmentId" :token="token"
+                          @expired="signOut" @reselect="showSlots()" @cancel-start="bookingNotice = ''" />
       </template>
       <view v-if="section === 'confirm'" class="card">
         <view class="heading">确认挂号</view>
@@ -116,6 +121,7 @@ import { onLoad } from '@dcloudio/uni-app'
 import { addPatient, bookAppointment, demoEnabled, listPatients, login } from '../../api'
 import { newRequestId } from '../../requestId'
 import AppointmentList from './AppointmentList.vue'
+import NotificationList from './NotificationList.vue'
 import SlotSearch from './SlotSearch.vue'
 
 // 患者端页面管理登录态与选号、确认、档案、预约的切换。列表的查询逻辑由子组件维护。
@@ -136,6 +142,7 @@ const addingForBooking = ref(false)
 const submitting = ref(false)
 const bookingError = ref('')
 const bookingNotice = ref('')
+const appointmentId = ref(0)
 const slotNotice = ref('')
 // 同一排班和就诊人的未决提交共用一个请求键，换人或换排班会使用另一项。
 const pendingBookings = new Map()
@@ -169,6 +176,12 @@ function signOut(message = '') {
   bookingNotice.value = ''
   slotNotice.value = ''
   pendingBookings.clear()
+}
+
+function showAppointments(id = 0) {
+  appointmentId.value = id
+  bookingNotice.value = ''
+  section.value = 'appointments'
 }
 
 function showSlots(message = '') {
@@ -216,12 +229,12 @@ async function submitBooking() {
     const requestId = pendingBookings.get(key) || await newRequestId()
     if (requestSession !== sessionVersion) return
     pendingBookings.set(key, requestId)
-    await bookAppointment(token.value, { requestId, patientId: chosenPatientId, slotId })
+    const row = await bookAppointment(token.value, { requestId, patientId: chosenPatientId, slotId })
     if (requestSession !== sessionVersion) return
     pendingBookings.delete(key)
-    bookingNotice.value = '挂号成功'
+    showAppointments(row.status === 'CANCELLED' ? row.id : 0)
+    bookingNotice.value = row.status === 'BOOKED' ? '挂号成功' : ''
     selectedSlot.value = null
-    section.value = 'appointments'
   } catch (failure) {
     if (requestSession !== sessionVersion) return
     // 确定性失败或冲突会结束待重试状态。网络异常和 503 保留原请求键。
@@ -333,7 +346,8 @@ button::after { border: 0; }
 .small { font-size: 25rpx; margin: 0; padding: 0 20rpx; }
 .demo-actions { display: flex; gap: 16rpx; }
 .demo-actions button { flex: 1; }
-.section-tabs { display: flex; gap: 16rpx; margin-bottom: 28rpx; }
+.section-tabs { display: flex; gap: 8rpx; margin-bottom: 28rpx; }
+.section-tabs button { flex: 1 0 auto; padding: 0 6rpx; }
 .tab-active { background: #0e6a59; color: #fff; }
 .muted { color: #526962; }
 .error { margin-top: 18rpx; color: #a32626; font-size: 27rpx; }

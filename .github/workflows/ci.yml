@@ -33,6 +33,9 @@ jobs:
           - suite: closing
             database: clinic_ch08_ci
             script: verify-ch08.mjs
+          - suite: suspension
+            database: clinic_ch09_ci
+            script: verify-ch09.mjs
     services:
       mysql:
         image: mysql:8.0
@@ -126,6 +129,25 @@ jobs:
             echo "$cutoff" > "$CLINIC_TEST_CLOCK_FILE"
             start_server
             node "../scripts/$SCRIPT" --after-restart "$fixture"
+            exit 0
+          fi
+          if [[ "$SUITE" == suspension ]]; then
+            set -o pipefail
+            node "../scripts/$SCRIPT"
+
+            # Leave three notifications pending, then restart against the same database.
+            kill "$server"
+            wait "$server" || true
+            export CLINIC_NOTIFY_INITIAL_MS=3600000
+            start_server
+            node "../scripts/$SCRIPT" --before-restart | tee "$RUNNER_TEMP/suspension.log"
+            slot=$(awk 'NF >= 2 && $(NF-1) == "--after-restart" {print $NF}' "$RUNNER_TEMP/suspension.log")
+            [[ "$slot" =~ ^[1-9][0-9]*$ ]]
+            kill "$server"
+            wait "$server" || true
+            unset CLINIC_NOTIFY_INITIAL_MS
+            start_server
+            node "../scripts/$SCRIPT" --after-restart "$slot"
             exit 0
           fi
           if [[ "$SUITE" != requeue ]]; then
