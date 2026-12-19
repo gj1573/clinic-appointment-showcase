@@ -1,181 +1,11 @@
 import assert from 'node:assert/strict'
-import { execFileSync, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { once } from 'node:events'
-import { renameSync, writeFileSync } from 'node:fs'
-import { request } from 'node:http'
-import { createInterface } from 'node:readline'
-import { setTimeout as delay } from 'node:timers/promises'
+import {
+  requireSandbox, mysql, get, post, expect, snapshot, setClock, locked, waitForLocks,
+  nextDate, followingDay, staff, patient, fixture, db, patientPath, doctorPath, cancel, see, queue, terminal, report
+} from './acceptance.mjs'
 
-const env = process.env
-const api = new URL(env.CLINIC_TEST_API || 'http://127.0.0.1:18096')
-const db = env.CLINIC_TEST_DB_NAME
-const clockFile = env.CLINIC_TEST_CLOCK_FILE
-const staffPassword = env.CLINIC_TEST_ADMIN_PASSWORD
-assert.match(db || '', /^clinic_ch04_[a-zA-Z0-9_]+$/, '请指定独立验收库 CLINIC_TEST_DB_NAME')
-assert.ok(clockFile && staffPassword, '请设置 CLINIC_TEST_CLOCK_FILE 和 CLINIC_TEST_ADMIN_PASSWORD')
-const mysqlExe = env.CLINIC_TEST_MYSQL || 'mysql'
-const mysqlArgs = [
-  '-h', env.CLINIC_TEST_DB_HOST || '127.0.0.1', '-P', env.CLINIC_TEST_DB_PORT || '3306',
-  '-u', env.CLINIC_TEST_DB_USER || 'root', '--default-character-set=utf8mb4',
-  '--batch', '--skip-column-names', db
-]
-const patientPath = '/api/user/appointments'
-const doctorPath = '/api/doctor/appointments'
-const fixture = randomUUID().slice(0, 8)
-
-function mysql(query) {
-  return execFileSync(mysqlExe, [...mysqlArgs, '-e', query], { encoding: 'utf8', windowsHide: true }).trim()
-}
-
-function call(method, path, token, body) {
-  const data = body === undefined ? undefined : JSON.stringify(body)
-  return new Promise((resolve, reject) => {
-    const req = request(new URL(path, api), {
-      method,
-      agent: false,
-      headers: {
-        ...(token && { Authorization: 'Bearer ' + token }),
-        ...(data !== undefined && { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) })
-      }
-    }, response => {
-      response.setEncoding('utf8')
-      let payload = ''
-      response.on('data', chunk => { payload += chunk })
-      response.on('error', reject)
-      response.on('end', () => {
-        try {
-          resolve({ http: response.statusCode, ...JSON.parse(payload) })
-        } catch (error) {
-          reject(new Error('非 JSON 响应，HTTP ' + response.statusCode, { cause: error }))
-        }
-      })
-    })
-    req.on('error', reject)
-    req.setTimeout(25000, () => req.destroy(new Error('HTTP 请求超时')))
-    req.end(data)
-  })
-}
-
-const get = (path, token) => call('GET', path, token)
-const post = (path, token, body) => call('POST', path, token, body)
-const cancel = (token, id) => post(`${patientPath}/${id}/cancel`, token)
-const see = (token, id) => post(`${doctorPath}/${id}/see`, token)
-const queue = (token, date) => get(`${doctorPath}?date=${date}`, token)
-
-function expect(response, http) {
-  assert.equal(response.http, http, JSON.stringify(response))
-  assert.equal(response.code, http === 200 ? 1 : 0, JSON.stringify(response))
-  return response.data
-}
-
-function terminal(response, appointment, status) {
-  assert.deepEqual(expect(response, 200), { ...appointment, status })
-}
-
-function snapshot(slot) {
-  const result = mysql(`
-    SELECT s.capacity, s.remaining, COUNT(a.id),
-           SUM(CASE WHEN a.status = 'BOOKED' THEN 1 ELSE 0 END),
-           SUM(CASE WHEN a.status = 'SEEN' THEN 1 ELSE 0 END),
-           SUM(CASE WHEN a.status = 'CANCELLED' THEN 1 ELSE 0 END)
-    FROM clinic_slot s LEFT JOIN appointment a ON a.slot_id = s.id
-    WHERE s.id = ${slot.id} GROUP BY s.id;
-  `)
-  assert.ok(result, '验收 API 和验收脚本应连接同一个独立库')
-  const [capacity, remaining, rows, booked, seen, cancelled] = result.split('\t').map(Number)
-  assert.equal(capacity, slot.capacity)
-  assert.ok(remaining >= 0 && remaining <= capacity)
-  assert.equal(capacity - remaining, booked + seen)
-  assert.equal(rows, booked + seen + cancelled)
-  return { capacity, remaining, rows, booked, seen, cancelled }
-}
-
-function report(name, slot, before, responses, ids) {
-  const statuses = {}
-  for (const response of responses) statuses[response.http] = (statuses[response.http] || 0) + 1
-  const final = snapshot(slot)
-  const records = mysql(`SELECT id, status FROM appointment WHERE slot_id = ${slot.id} ORDER BY id`)
-    .split(/\r?\n/).filter(Boolean).map(row => {
-      const [id, status] = row.split('\t')
-      return { id: Number(id), status }
-    })
-  console.log(JSON.stringify({ name, slotId: slot.id, startsAt: slot.startsAt, statuses,
-    appointmentIds: ids, before: before.remaining, final, records }))
-  return final
-}
-
-// 通过替换时钟文件推进医院时间，精确验证开始前和开始时刻。
-function setClock(date, time) {
-  const temporary = clockFile + '.' + fixture
-  writeFileSync(temporary, `${date}T${time}+08:00\n`, 'utf8')
-  renameSync(temporary, clockFile)
-}
-
-// 独立连接持有行锁，通过控制释放顺序复现两个动作的竞争。
-async function locked(table, id, work) {
-  const locker = spawn(mysqlExe, [...mysqlArgs, '--unbuffered'], {
-    windowsHide: true, stdio: ['pipe', 'pipe', 'inherit']
-  })
-  const lines = createInterface({ input: locker.stdout })
-  const closed = once(locker, 'close')
-  const ready = once(lines, 'line', { signal: AbortSignal.timeout(8000) })
-  let released = false
-  function release(sql = 'ROLLBACK;') {
-    if (!released) locker.stdin.end(sql + '\n')
-    released = true
-    return closed
-  }
-  locker.stdin.write(`START TRANSACTION;\nSELECT 'locked' FROM ${table} WHERE id = ${id} FOR UPDATE;\n`)
-  try {
-    assert.deepEqual(await ready, ['locked'])
-    await work(release)
-  } finally {
-    const [exit] = await release()
-    assert.equal(exit, 0)
-  }
-}
-
-async function waitForLocks(table, id, expected) {
-  for (let attempt = 0; attempt < 60; attempt++) {
-    const waiting = Number(mysql(`
-      SELECT COUNT(DISTINCT w.REQUESTING_ENGINE_TRANSACTION_ID)
-      FROM performance_schema.data_lock_waits w
-      JOIN performance_schema.data_locks l
-        ON l.ENGINE_LOCK_ID = w.REQUESTING_ENGINE_LOCK_ID AND l.ENGINE = w.ENGINE
-      WHERE l.OBJECT_SCHEMA = DATABASE() AND l.OBJECT_NAME = '${table}'
-        AND l.INDEX_NAME = 'PRIMARY' AND l.LOCK_DATA = '${id}';
-    `))
-    if (waiting >= expected) {
-      console.log(JSON.stringify({ name: '锁等待', table, id, waitingTransactions: waiting }))
-      return
-    }
-    await delay(100)
-  }
-  assert.fail(`未观察到 ${expected} 个事务等待 ${table} 主键 ${id}`)
-}
-
-let days = 0
-function nextDate() {
-  for (let attempts = 0; attempts < 3660; attempts++) {
-    const date = new Date(Date.UTC(2035, 0, ++days)).toISOString().slice(0, 10)
-    if (mysql(`SELECT COUNT(*) FROM clinic_slot WHERE service_date = '${date}'`) === '0') return date
-  }
-  throw new Error('没有可用的独立验收排班日期')
-}
-
-function followingDay(date) {
-  return new Date(Date.parse(date) + 86400000).toISOString().slice(0, 10)
-}
-
-async function staff(username) {
-  return expect(await post('/api/staff/login', null, { username, password: staffPassword }), 200)
-}
-
-async function patient(demoAccount) {
-  return expect(await post('/api/user/login', null, { demoAccount }), 200).token
-}
-
+requireSandbox('04')
 const admin = await staff('admin')
 const doctorA = await staff('doctor-a')
 const doctorB = await staff('doctor-b')
@@ -198,6 +28,16 @@ function bookPayload(slot, patientId = patientA) {
 
 async function book(slot, patientId) {
   return expect(await post(patientPath, a, bookPayload(slot, patientId)), 200)
+}
+
+const checkIn = id => post(`${patientPath}/${id}/check-in`, a)
+const callNext = (slot, doctor = doctorA) =>
+  post(`/api/doctor/slots/${slot.id}/call-next`, doctor.token, { requestId: randomUUID() })
+const arrivals = async slot => expect(await get(`/api/doctor/slots/${slot.id}/queue`, doctorA.token), 200)
+async function callFirst(slot, row, doctor = doctorA) {
+  const called = expect(await callNext(slot, doctor), 200)
+  assert.deepEqual(called, { ...row, queue: { ...row.queue, status: 'CALLED' } })
+  return { ...called, status: 'SEEN', queue: { ...called.queue, status: 'IN_SERVICE' } }
 }
 
 const d1Date = nextDate()
@@ -272,10 +112,16 @@ assert.deepEqual(expect(await queue(doctorA.token, d2Date), 200).map(row => row.
 const cancelled = await cancel(a, pm.id)
 terminal(cancelled, pm, 'CANCELLED')
 setClock(d2Date, '14:00:00')
+assert.deepEqual(await arrivals(d2am), { current: null, waiting: [], missed: [] })
+const arrived = expect(await checkIn(own.id), 200)
+assert.equal(arrived.queue.status, 'WAITING')
+assert.deepEqual((await arrivals(d2am)).waiting, [arrived])
+const inService = await callFirst(d2am, arrived)
 const seen = await see(doctorA.token, own.id)
-terminal(seen, own, 'SEEN')
+assert.deepEqual(expect(seen, 200), inService)
+assert.deepEqual((await arrivals(d2am)).current, inService)
 const ownQueue = await queue(doctorA.token, d2Date)
-assert.deepEqual(expect(ownQueue, 200), [{ ...own, status: 'SEEN' }, waiting])
+assert.deepEqual(expect(ownQueue, 200), [inService, waiting])
 assert.deepEqual(expect(await queue(doctorB.token, d2Date), 200), [differentDoctor])
 assert.deepEqual(expect(await queue(doctorA.token, d2OtherDate.date), 200), [differentDate])
 assert.equal(report('D2 医生名单及排序', d2am, d2Before, [seen, ownQueue], [own.id, waiting.id]).remaining, d2Before.remaining)
@@ -292,6 +138,8 @@ const late = await book(nextDay)
 setClock(boundaryDate, '08:59:59')
 const tooEarly = await see(doctorA.token, early.id)
 expect(tooEarly, 409)
+expect(await checkIn(early.id), 409)
+expect(await callNext(beforeStart), 409)
 const earlyCancel = await cancel(a, early.id)
 terminal(earlyCancel, early, 'CANCELLED')
 setClock(boundaryDate, '09:00:00')
@@ -301,6 +149,7 @@ const seeCancelled = await see(doctorA.token, early.id)
 expect(seeCancelled, 409)
 assert.equal(report('D3 08:59:59 取消，跨窗重试', beforeStart, { remaining: 0 },
   [tooEarly, earlyCancel, cancelReplay, seeCancelled], [early.id]).remaining, 1)
+await callFirst(nextDay, expect(await checkIn(late.id), 200), doctorB)
 setClock(followingDay(boundaryDate), '09:00:00')
 const tooLateToSee = await see(doctorB.token, late.id)
 expect(tooLateToSee, 409)
@@ -316,15 +165,17 @@ const nineBefore = snapshot(atNine)
 setClock(atNineDate, '09:00:00')
 const tooLateToCancel = await cancel(a, nine.id)
 expect(tooLateToCancel, 409)
+expect(await see(doctorA.token, nine.id), 409)
+const nineSeen = await callFirst(atNine, expect(await checkIn(nine.id), 200))
 const atNineSeen = await see(doctorA.token, nine.id)
-terminal(atNineSeen, nine, 'SEEN')
+assert.deepEqual(expect(atNineSeen, 200), nineSeen)
 const cancelSeen = await cancel(a, nine.id)
 expect(cancelSeen, 409)
 assert.equal(report('D3 09:00:00 接诊', atNine, nineBefore,
   [tooLateToCancel, atNineSeen, cancelSeen], [nine.id]).remaining, 0)
 setClock(followingDay(atNineDate), '09:00:00')
 const repeatSeen = await see(doctorA.token, nine.id)
-terminal(repeatSeen, nine, 'SEEN')
+assert.deepEqual(expect(repeatSeen, 200), nineSeen)
 assert.equal(report('D3 隔日重复接诊', atNine, nineBefore, [repeatSeen], [nine.id]).seen, 1)
 
 for (const winner of ['CANCELLED', 'SEEN']) {
@@ -335,21 +186,34 @@ for (const winner of ['CANCELLED', 'SEEN']) {
   const before = snapshot(slot)
   const cancelWins = winner === 'CANCELLED'
   await locked(cancelWins ? 'appointment' : 'clinic_slot', cancelWins ? appointment.id : slot.id, async release => {
-    const cancellation = cancel(a, appointment.id)
+    // 取消先持排班锁时阻塞其预约更新。反向场景先让签到排在排班锁前，再提交取消。
+    const first = cancelWins ? cancel(a, appointment.id) : checkIn(appointment.id)
     if (cancelWins) await waitForLocks('appointment', appointment.id, 1)
     else await waitForLocks('clinic_slot', slot.id, 1)
-    setClock(date, '09:00:00')
-    const consultation = see(doctorA.token, appointment.id)
+    if (cancelWins) setClock(date, '09:00:00')
+    const second = cancelWins ? checkIn(appointment.id) : cancel(a, appointment.id)
     await waitForLocks('clinic_slot', slot.id, cancelWins ? 1 : 2)
+    setClock(date, '09:00:00')
     await release()
-    const outcomes = await Promise.all([cancellation, consultation])
-    terminal(outcomes[cancelWins ? 0 : 1], appointment, winner)
-    expect(outcomes[cancelWins ? 1 : 0], 409)
+    const outcomes = await Promise.all([first, second])
+    expect(outcomes[1], 409)
+    const result = expect(outcomes[0], 200)
+    let expected
+    if (cancelWins) {
+      assert.equal(mysql(`SELECT COUNT(*) FROM visit_queue WHERE appointment_id=${appointment.id}`), '0')
+      expected = { ...appointment, status: winner }
+      assert.deepEqual(result, expected)
+    } else {
+      assert.equal(result.queue.status, 'WAITING')
+      expected = await callFirst(slot, result)
+      const started = await see(doctorA.token, appointment.id)
+      assert.deepEqual(expect(started, 200), expected)
+      outcomes.push(started)
+    }
     const repeat = cancelWins ? await cancel(a, appointment.id) : await see(doctorA.token, appointment.id)
-    terminal(repeat, appointment, winner)
-    assert.deepEqual(expect(await get(patientPath, a), 200).find(row => row.id === appointment.id),
-      { ...appointment, status: winner })
-    const final = report(`D3 跨开始边界竞争，${winner} 获胜`, slot, before, [...outcomes, repeat], [appointment.id])
+    assert.deepEqual(expect(repeat, 200), expected)
+    assert.deepEqual(expect(await get(patientPath, a), 200).find(row => row.id === appointment.id), expected)
+    const final = report(`D3 跨开始边界竞争，${cancelWins ? '取消' : '签到'} 获胜`, slot, before, [...outcomes, repeat], [appointment.id])
     assert.deepEqual([final.rows, final.remaining, final.seen, final.cancelled],
       cancelWins ? [1, 1, 0, 1] : [1, 0, 1, 0])
   })

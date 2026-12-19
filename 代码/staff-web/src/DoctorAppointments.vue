@@ -1,7 +1,7 @@
 <template>
   <section class="status-panel" aria-labelledby="queue-title">
     <div class="queue-header">
-      <h2 id="queue-title">我的接诊名单</h2>
+      <h2 id="queue-title">当日预约名单</h2>
       <label>
         查看日期
         <input v-model="date" type="date" :disabled="pendingId !== null" @change="changeDate" />
@@ -11,94 +11,144 @@
       </el-button>
     </div>
 
+    <div v-if="pendingId !== null" class="feedback" role="status">正在处理排班 {{ pendingId }}…</div>
     <div v-if="actionError" class="error feedback" role="alert">{{ actionError }}</div>
     <div v-if="notice" class="feedback" role="status">{{ notice }}</div>
     <div v-if="!date" class="feedback">请选择查看日期。</div>
     <div v-else-if="loading" class="feedback" role="status">正在查询接诊名单…</div>
     <div v-else-if="listError" class="error feedback" role="alert">{{ listError }}</div>
     <div v-else-if="!appointments.length" class="feedback">该日暂无接诊记录。</div>
-    <div v-else class="table-wrap">
+    <div v-else>
+      <div class="table-wrap">
       <table>
-        <thead><tr><th scope="col">预约号</th><th scope="col">时段</th><th scope="col">就诊人</th><th scope="col">状态</th><th scope="col">操作</th></tr></thead>
+        <thead><tr><th scope="col">预约号</th><th scope="col">时段</th><th scope="col">就诊人</th><th scope="col">状态</th><th scope="col">候诊号</th></tr></thead>
         <tbody>
           <tr v-for="appointment in appointments" :key="appointment.id">
             <td>{{ appointment.id }}</td>
             <td>{{ appointment.period === 'AM' ? '上午' : '下午' }} {{ appointment.startsAt.slice(11, 16) }}</td>
             <td>{{ appointment.patientName }}</td>
-            <td>{{ appointment.status === 'SEEN' ? '已接诊' : '已预约' }}</td>
-            <td>
-              <el-button v-if="appointment.status === 'BOOKED'" type="primary" size="small"
-                         :disabled="pendingId !== null" :loading="pendingId === appointment.id"
-                         @click="see(appointment)">
-                确认接诊
-              </el-button>
-            </td>
+            <td>{{ status(appointment) }}</td>
+            <td>{{ appointment.queue ? appointment.queue.number : '—' }}</td>
           </tr>
         </tbody>
       </table>
+      </div>
+
+      <section v-for="group in groups" :key="group.slotId" class="arrival">
+        <div class="queue-header">
+          <h3>{{ group.time }} 到院队列 · 排班 {{ group.slotId }}</h3>
+          <el-button type="primary" size="small" :disabled="pendingId !== null || !!group.current"
+                     @click="call(group)">
+            {{ retryKeys[group.slotId] ? '重试上次叫号' : '叫下一位' }}
+          </el-button>
+        </div>
+        <div v-if="!group.current && !group.waiting.length" class="feedback">暂无候诊患者，签到后请刷新名单。</div>
+        <div v-else class="table-wrap">
+          <table>
+            <thead><tr><th>候诊号</th><th>预约号</th><th>就诊人</th><th>状态</th><th>操作</th></tr></thead>
+            <tbody>
+              <tr v-for="row in group.rows" :key="row.id" :class="{ current: row === group.current }">
+                <td>{{ row.queue.number }}</td>
+                <td>{{ row.id }}</td>
+                <td>{{ row.patientName }}</td>
+                <td>{{ status(row) }}</td>
+                <td>
+                  <el-button v-if="row === group.current" type="primary" size="small"
+                             :disabled="pendingId !== null" @click="advance(row)">
+                    {{ row.queue.status === 'CALLED' ? '开始接诊' : '完成就诊' }}
+                  </el-button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
     </div>
   </section>
 </template>
 
 <script>
-import { listDoctorAppointments, seeAppointment } from './api'
+import { listDoctorAppointments, visitQueue, callNext, seeAppointment, completeAppointment } from './api'
 import { hospitalDate } from './hospitalDate'
 
-// 按医院日期查看当前医生的名单，并把接诊结果刷新到界面。
+const labels = {
+  WAITING: '等待叫号', CALLED: '已叫号', IN_SERVICE: '接诊中', COMPLETED: '已完成就诊',
+  BOOKED: '未签到', SEEN: '已接诊'
+}
+
 export default {
   props: { token: { type: String, required: true } },
   data() {
     return {
-      date: hospitalDate(),
-      appointments: [],
-      loading: false,
-      pendingId: null,
-      listError: '',
-      actionError: '',
-      notice: '',
-      requestVersion: 0
+      date: hospitalDate(), appointments: [], groups: [], retryKeys: {},
+      loading: false, pendingId: null, listError: '', actionError: '', notice: '', requestVersion: 0
     }
   },
-  mounted() {
-    this.load()
-  },
-  beforeDestroy() {
-    this.requestVersion++
-  },
+  mounted() { this.load() },
+  beforeDestroy() { this.requestVersion++ },
   methods: {
+    status(row) {
+      return labels[row.queue ? row.queue.status : row.status]
+    },
     changeDate() {
-      this.actionError = ''
-      this.notice = ''
+      this.actionError = this.notice = ''
       this.load()
     },
     async load() {
-      // 切换日期或销毁组件会使旧查询失效，避免慢响应覆盖新名单。
       const request = ++this.requestVersion
       this.loading = !!this.date
       this.listError = ''
       this.appointments = []
+      this.groups = []
       if (!this.date) return
       try {
         const result = await listDoctorAppointments(this.token, this.date)
-        if (request === this.requestVersion) this.appointments = result
+        if (request !== this.requestVersion) return
+        const slots = new Map(result.map(row => [row.slotId, row.startsAt.slice(11, 16)]))
+        const groups = await Promise.all(Array.from(slots, async ([slotId, time]) => {
+          const { current, waiting } = await visitQueue(this.token, slotId)
+          return { slotId, time, current, waiting, rows: current ? [current, ...waiting] : waiting }
+        }))
+        if (request !== this.requestVersion) return
+        this.appointments = result
+        this.groups = groups
       } catch (failure) {
         if (request !== this.requestVersion) return
         if (failure.status === 401) this.$emit('expired', failure.message)
-        else this.listError = failure.message
+        else this.listError = failure.message + '，请刷新名单'
       } finally {
         if (request === this.requestVersion) this.loading = false
       }
     },
-    // 接诊后再次查询服务端。当前名单日期改变时，旧操作的响应不会更新新名单。
-    async see(appointment) {
+    call({ slotId }) {
+      // 超时后保留请求键。即使另一窗口已完成接诊，重试也只会查回原人。
+      const key = this.retryKeys[slotId] || crypto.randomUUID()
+      this.perform(slotId, async () => {
+        this.$set(this.retryKeys, slotId, key)
+        try {
+          const row = await callNext(this.token, slotId, key)
+          this.$delete(this.retryKeys, slotId)
+          return row
+        } catch (failure) {
+          if (failure.status && failure.status < 500) this.$delete(this.retryKeys, slotId)
+          throw failure
+        }
+      })
+    },
+    advance(row) {
+      const action = row.queue.status === 'CALLED' ? seeAppointment : completeAppointment
+      this.perform(row.slotId, () => action(this.token, row.id))
+    },
+    async perform(slotId, action) {
       if (this.pendingId !== null || this.loading) return
       const request = this.requestVersion
-      this.pendingId = appointment.id
-      this.actionError = ''
-      this.notice = ''
+      this.pendingId = slotId
+      this.actionError = this.notice = ''
       try {
-        await seeAppointment(this.token, appointment.id)
-        if (request === this.requestVersion) this.notice = `${appointment.patientName}已接诊`
+        const row = await action()
+        if (request === this.requestVersion) {
+          this.notice = `预约号 ${row.id} · 候诊号 ${row.queue.number} · ${this.status(row)}`
+        }
       } catch (failure) {
         if (request !== this.requestVersion) return
         if (failure.status === 401) {
@@ -120,7 +170,9 @@ export default {
 
 <style scoped>
 .queue-header { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
-.queue-header h2 { margin: 0 auto 0 0; }
+.arrival { margin-top: 28px; padding-top: 16px; border-top: 1px solid #b8cbc2; }
+.current { background: #f1faf6; font-weight: 600; }
+.queue-header h3, .queue-header h2 { margin: 0 auto 0 0; }
 .queue-header label { display: flex; align-items: center; gap: 8px; color: #36544b; }
 .queue-header input {
   min-height: 36px;

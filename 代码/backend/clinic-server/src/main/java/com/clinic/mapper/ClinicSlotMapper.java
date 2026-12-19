@@ -24,7 +24,7 @@ public interface ClinicSlotMapper {
             FROM clinic_slot s
             JOIN staff doctor ON doctor.id = s.doctor_id
             JOIN department d ON d.id = doctor.department_id
-            WHERE s.service_date = #{date}
+
             """;
 
     @Insert("""
@@ -33,6 +33,12 @@ public interface ClinicSlotMapper {
             """)
     void insert(@Param("doctorId") long doctorId, @Param("date") LocalDate date,
                 @Param("period") SlotPeriod period, @Param("capacity") int capacity);
+
+    String BY_DATE = SLOTS + " WHERE s.service_date = #{date}";
+
+    @Select(SLOTS + " WHERE s.id = #{slotId} AND s.doctor_id = #{doctorId}")
+    @ResultMap("clinicSlot")
+    ClinicSlot findOwned(@Param("slotId") long slotId, @Param("doctorId") long doctorId);
 
     // 必须在事务中调用，排班行锁持续到事务提交或回滚。
     @Select("SELECT id FROM clinic_slot WHERE id = #{slotId} FOR UPDATE")
@@ -51,7 +57,7 @@ public interface ClinicSlotMapper {
     @Update("UPDATE clinic_slot SET remaining = remaining + 1 WHERE id = #{slotId} AND remaining < capacity")
     int returnOne(long slotId);
 
-    @Select(SLOTS + " AND s.doctor_id = #{doctorId} AND s.period = #{period}")
+    @Select(BY_DATE + " AND s.doctor_id = #{doctorId} AND s.period = #{period}")
     @Results(id = "clinicSlot")
     @ConstructorArgs({
             @Arg(column = "id", javaType = long.class, id = true),
@@ -67,11 +73,11 @@ public interface ClinicSlotMapper {
     ClinicSlot find(@Param("doctorId") long doctorId, @Param("date") LocalDate date,
                     @Param("period") SlotPeriod period);
 
-    @Select(SLOTS + " ORDER BY s.period, s.doctor_id")
+    @Select(BY_DATE + " ORDER BY s.period, s.doctor_id")
     @ResultMap("clinicSlot")
     List<ClinicSlot> listByDate(LocalDate date);
 
-    @Select(SLOTS + " AND d.id = #{departmentId} ORDER BY s.period, s.doctor_id")
+    @Select(BY_DATE + " AND d.id = #{departmentId} ORDER BY s.period, s.doctor_id")
     @ResultMap("clinicSlot")
     List<ClinicSlot> listByDepartment(@Param("departmentId") long departmentId, @Param("date") LocalDate date);
 }

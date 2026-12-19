@@ -17,7 +17,6 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.List;
-import java.util.function.Supplier;
 
 /**
  * 负责挂号和预约状态转换。MySQL 事务维护余号与预约记录的一致性，
@@ -54,43 +53,24 @@ public class AppointmentService {
     }
 
     public Appointment cancel(long ownerUserId, long id) {
-        return finish(() -> appointments.findByOwner(id, ownerUserId), "CANCELLED");
-    }
-
-    public Appointment see(long doctorId, long id) {
-        return finish(() -> appointments.findByDoctor(id, doctorId), "SEEN");
-    }
-
-    private Appointment finish(Supplier<Appointment> findOwned, String target) {
-        // 先做归属校验，再锁排班。拿到锁后重新读取，等待期间状态可能已经变化。
-        Appointment owned = requireOwned(findOwned.get());
+        Appointment owned = requireOwned(appointments.findByOwner(id, ownerUserId));
         return statusTransaction.execute(transaction -> {
             // 挂号、取消和接诊统一先锁排班，再写预约，避免彼此以相反顺序争锁。
             if (slots.lockById(owned.slotId()) == null) {
                 throw new ApiException(HttpStatus.NOT_FOUND, "预约不存在");
             }
-            Appointment current = requireOwned(findOwned.get());
-            // 已达到调用方想要的终态可以直接返回，包括重复取消或接诊。
-            if (target.equals(current.status())) return current;
-            if (!"BOOKED".equals(current.status())) return finishedResult(current, target);
-
-            LocalDateTime now = LocalDateTime.ofInstant(clock.instant(), SlotPeriod.HOSPITAL_ZONE);
-            boolean started = !now.isBefore(current.date().atTime(current.period().startTime()));
-            boolean cancelling = "CANCELLED".equals(target);
-            if (cancelling && started) {
+            Appointment current = requireOwned(appointments.findByOwner(id, ownerUserId));
+            if (!"BOOKED".equals(current.status())) return cancelResult(current);
+            if (current.queue() != null || !clock.instant().isBefore(current.startsAt().toInstant())) {
                 throw new ApiException(HttpStatus.CONFLICT, "该时段已开始，无法取消预约");
             }
-            if (!cancelling && (!started || !now.toLocalDate().equals(current.date()))) {
-                throw new ApiException(HttpStatus.CONFLICT, "只能在排班当天且时段开始后确认接诊");
-            }
-
-            int changed = appointments.finishBooking(current.id(), target);
+            int changed = appointments.finishBooking(current.id(), "CANCELLED");
             // 只有本次成功取消的一方才补回余号。回补异常会使状态更新一并回滚。
-            if (changed == 1 && cancelling && slots.returnOne(current.slotId()) != 1) {
+            if (changed == 1 && slots.returnOne(current.slotId()) != 1) {
                 throw new IllegalStateException("取消预约后无法回补排班余号 " + current.slotId());
             }
             // UPDATE 清除 MyBatis 会话缓存。使用 READ COMMITTED 可以在更新 0 行时读到最新已提交状态。
-            return finishedResult(requireOwned(findOwned.get()), target);
+            return cancelResult(requireOwned(appointments.findByOwner(id, ownerUserId)));
         });
     }
 
@@ -99,10 +79,9 @@ public class AppointmentService {
         return appointment;
     }
 
-    private static Appointment finishedResult(Appointment current, String target) {
-        if (target.equals(current.status())) return current;
+    private static Appointment cancelResult(Appointment current) {
+        if ("CANCELLED".equals(current.status())) return current;
         throw new ApiException(HttpStatus.CONFLICT, switch (current.status()) {
-            case "CANCELLED" -> "预约已取消";
             case "SEEN" -> "预约已接诊";
             default -> "预约状态已变化，请刷新后重试";
         });

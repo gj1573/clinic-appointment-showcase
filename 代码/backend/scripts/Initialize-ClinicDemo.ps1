@@ -1,7 +1,7 @@
-# 只初始化以 clinic_ch04_ 或 clinic_ch05_ 开头的隔离演示库。
+﻿# 只初始化以 clinic_ch04_、clinic_ch05_ 或 clinic_ch06_ 开头的隔离演示库。
 [CmdletBinding()]
 param(
-    [ValidatePattern('^clinic_ch0[45]_[a-zA-Z0-9_]+$')]
+    [ValidatePattern('^clinic_ch0[456]_[a-zA-Z0-9_]+$')]
     [ValidateLength(1, 64)]
     [string]$Database = 'clinic_ch05_demo',
     [ValidateRange(1, 65535)]
@@ -13,8 +13,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $sqlDirectory = Join-Path $PSScriptRoot '../sql'
-$files = @('01-init.sql', '02-clinic-slot.sql', '03-appointment.sql')
-# 只改初始化脚本的库名，随后在同一个 mysql 会话依次执行排班和预约脚本。
+$files = @('01-init.sql', '02-clinic-slot.sql', '03-appointment.sql', '06-visit-queue.sql')
+# 只改初始化脚本的库名，随后在同一个 mysql 会话依次执行排班、预约和候诊脚本。
 $sql = foreach ($file in $files) {
     $contents = Get-Content -LiteralPath (Join-Path $sqlDirectory $file) -Raw -Encoding utf8
     if ($file -eq '01-init.sql') {

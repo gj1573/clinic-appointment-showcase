@@ -8,6 +8,8 @@ import com.clinic.common.Result;
 import com.clinic.common.StrictTextDeserializer;
 import com.clinic.model.Appointment;
 import com.clinic.service.AppointmentService;
+import com.clinic.service.VisitService;
+import com.clinic.common.RequestKey;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import org.springframework.http.HttpStatus;
@@ -20,7 +22,6 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
-import java.util.UUID;
 
 /** 患者预约入口。当前账号来自鉴权拦截器，就诊人归属和号源由服务层校验。 */
 @RestController
@@ -28,8 +29,10 @@ import java.util.UUID;
 @RequireRole(Identity.Role.PATIENT)
 public class AppointmentController {
     private final AppointmentService appointments;
+    private final VisitService visits;
 
-    public AppointmentController(AppointmentService appointments) {
+    public AppointmentController(AppointmentService appointments, VisitService visits) {
+        this.visits = visits;
         this.appointments = appointments;
     }
 
@@ -49,7 +52,7 @@ public class AppointmentController {
                                     @RequestBody BookingInput body) {
         long patientId = positiveId(body.patientId(), "就诊人 ID 须为正整数");
         long slotId = positiveId(body.slotId(), "排班 ID 须为正整数");
-        return Result.success(appointments.book(identity.id(), patientId, slotId, requestId(body.requestId())));
+        return Result.success(appointments.book(identity.id(), patientId, slotId, RequestKey.parse(body.requestId())));
     }
 
     private static long positiveId(JsonNode value, String message) {
@@ -59,17 +62,16 @@ public class AppointmentController {
         throw new ApiException(HttpStatus.BAD_REQUEST, message);
     }
 
-    // 将 UUID 统一成标准字符串，让同一个请求键始终能用相同的数据库键查找。
-    private static String requestId(String value) {
-        if (value != null && value.length() == 36) {
-            try {
-                String canonical = UUID.fromString(value).toString();
-                if (canonical.equalsIgnoreCase(value)) return canonical;
-            } catch (IllegalArgumentException ignored) {
-                // 解析失败时统一使用下方的参数错误响应。
-            }
-        }
-        throw new ApiException(HttpStatus.BAD_REQUEST, "请求键须为有效的 UUID");
+    @GetMapping("/{id}")
+    public Result<Appointment> detail(@RequestAttribute(AuthInterceptor.CURRENT_IDENTITY) Identity identity,
+                                      @PathVariable("id") long id) {
+        return Result.success(visits.detail(identity.id(), id));
+    }
+
+    @PostMapping("/{id}/check-in")
+    public Result<Appointment> checkIn(@RequestAttribute(AuthInterceptor.CURRENT_IDENTITY) Identity identity,
+                                       @PathVariable("id") long id) {
+        return Result.success(visits.checkIn(identity.id(), id));
     }
 
     public record BookingInput(JsonNode patientId, JsonNode slotId,

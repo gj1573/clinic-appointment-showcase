@@ -67,3 +67,11 @@ export function listAppointments(token) {
 export function cancelAppointment(token, id) {
   return request(`/api/user/appointments/${id}/cancel`, { token, method: 'POST' })
 }
+
+export function appointmentDetail(token, id) {
+  return request(`/api/user/appointments/${id}`, { token })
+}
+
+export function checkIn(token, id) {
+  return request(`/api/user/appointments/${id}/check-in`, { token, method: 'POST' })
+}

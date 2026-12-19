@@ -19,8 +19,10 @@ public interface AppointmentMapper {
     String APPOINTMENTS = """
             SELECT a.id, a.patient_id, p.display_name AS patient_name, a.slot_id,
                    doctor.name AS doctor_name, d.name AS department_name,
-                   s.service_date, s.period, a.status
+                   s.service_date, s.period, a.status,
+                   q.queue_no, q.status AS queue_status, q.round_no, q.checked_in_at
             FROM appointment a
+            LEFT JOIN visit_queue q ON q.appointment_id = a.id
             JOIN patient_profile p ON p.id = a.patient_id
             JOIN clinic_slot s ON s.id = a.slot_id
             JOIN staff doctor ON doctor.id = s.doctor_id
@@ -46,7 +48,11 @@ public interface AppointmentMapper {
             @Arg(column = "department_name", javaType = String.class),
             @Arg(column = "service_date", javaType = LocalDate.class),
             @Arg(column = "period", javaType = SlotPeriod.class),
-            @Arg(column = "status", javaType = String.class)
+            @Arg(column = "status", javaType = String.class),
+            @Arg(column = "queue_no", javaType = Integer.class),
+            @Arg(column = "queue_status", javaType = String.class),
+            @Arg(column = "round_no", javaType = Integer.class),
+            @Arg(column = "checked_in_at", javaType = java.time.LocalDateTime.class)
     })
     Appointment findByRequest(@Param("ownerUserId") long ownerUserId, @Param("requestId") String requestId);
 
@@ -71,6 +77,14 @@ public interface AppointmentMapper {
             """)
     @ResultMap("appointment")
     List<Appointment> listByDoctor(@Param("doctorId") long doctorId, @Param("date") LocalDate date);
+
+    @Select(APPOINTMENTS + """
+            WHERE s.doctor_id = #{doctorId} AND a.slot_id = #{slotId}
+              AND q.status IN ('WAITING', 'CALLED', 'IN_SERVICE')
+            ORDER BY q.sort_seq, q.id
+            """)
+    @ResultMap("appointment")
+    List<Appointment> activeQueue(@Param("doctorId") long doctorId, @Param("slotId") long slotId);
 
     // 只有已预约状态能进入终态，受影响行数用于判断本次是否完成转换。
     @Update("UPDATE appointment SET status = #{status} WHERE id = #{id} AND status = 'BOOKED'")

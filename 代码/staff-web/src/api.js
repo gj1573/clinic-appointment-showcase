@@ -49,3 +49,15 @@ export function listDoctorAppointments(token, date) {
 export function seeAppointment(token, id) {
   return request(`/api/doctor/appointments/${id}/see`, { token, method: 'POST' })
 }
+
+export function visitQueue(token, slotId) {
+  return request(`/api/doctor/slots/${slotId}/queue`, { token })
+}
+
+export function callNext(token, slotId, requestId) {
+  return request(`/api/doctor/slots/${slotId}/call-next`, { token, method: 'POST', body: { requestId } })
+}
+
+export function completeAppointment(token, id) {
+  return request(`/api/doctor/appointments/${id}/complete`, { token, method: 'POST' })
+}
