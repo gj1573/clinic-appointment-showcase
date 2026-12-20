@@ -4,7 +4,7 @@ let defaultBaseUrl = 'http://127.0.0.1:8091'
 defaultBaseUrl = ''
 // #endif
 
-const baseUrl = (import.meta.env.VITE_CLINIC_API_BASE || defaultBaseUrl).replace(/\/+$/, '')
+export const baseUrl = (import.meta.env.VITE_CLINIC_API_BASE || defaultBaseUrl).replace(/\/+$/, '')
 export const demoEnabled = import.meta.env.VITE_CLINIC_DEMO === 'true'
 
 // 统一附带令牌并解析业务响应，保留 HTTP 状态供页面识别权限、冲突和拥塞。

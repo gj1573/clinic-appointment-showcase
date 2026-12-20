@@ -2,6 +2,7 @@
   <section class="status-panel" aria-labelledby="queue-title">
     <div class="queue-header">
       <h2 id="queue-title">当日预约名单</h2>
+      <span class="connection" role="status">{{ connection }}</span>
       <label>
         查看日期
         <input v-model="date" type="date" :disabled="pendingId !== null" @change="refresh" />
@@ -93,6 +94,7 @@
 <script>
 import { listDoctorAppointments, visitQueue, callNext, seeAppointment, markMissed, completeAppointment, reviewAppointment } from './api'
 import { hospitalDate } from './hospitalDate'
+import { watchVisits } from './visitSocket'
 
 const labels = {
   NO_SHOW: '未到诊', REVIEW_REQUIRED: '待核对', REVIEWED: '已核对',
@@ -105,11 +107,21 @@ export default {
   data() {
     return {
       date: hospitalDate(), appointments: [], groups: [], retryKeys: {}, notes: {},
+      connection: '正在连接实时服务…', deferred: false,
       loading: false, pendingId: null, listError: '', actionError: '', notice: '', requestVersion: 0
     }
   },
-  mounted() { this.load() },
-  beforeDestroy() { this.requestVersion++ },
+  mounted() {
+    this.load()
+    this.disconnect = watchVisits(this.token, () => {
+      if (this.pendingId !== null) this.deferred = true
+      else this.load()
+    }, message => { this.connection = message })
+  },
+  beforeDestroy() {
+    this.disconnect()
+    this.requestVersion++
+  },
   methods: {
     range(row) {
       return row.startsAt.slice(11, 16) + '–' + row.endsAt.slice(11, 16)
@@ -130,6 +142,7 @@ export default {
       this.load()
     },
     async load() {
+      this.deferred = false
       const request = ++this.requestVersion
       this.loading = !!this.date
       this.listError = ''
@@ -212,6 +225,7 @@ export default {
         if (request === this.requestVersion && this.pendingId !== null) {
           await this.load()
           this.pendingId = null
+          if (this.deferred) this.load()
         }
       }
     }
@@ -220,6 +234,7 @@ export default {
 </script>
 
 <style scoped>
+.connection { font-size: 13px; color: #36544b; }
 .queue-header { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
 .arrival { margin-top: 28px; padding-top: 16px; border-top: 1px solid #b8cbc2; }
 .current { background: #f1faf6; font-weight: 600; }

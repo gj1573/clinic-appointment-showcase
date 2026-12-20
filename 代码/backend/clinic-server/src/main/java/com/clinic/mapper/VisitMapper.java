@@ -12,6 +12,29 @@ import org.apache.ibatis.annotations.Update;
 import java.time.LocalDateTime;
 
 public interface VisitMapper {
+    @Update("UPDATE clinic_slot SET queue_version = queue_version + 1 WHERE id = #{slot}")
+    void advanceVersion(long slot);
+
+    @Select("SELECT queue_version FROM clinic_slot WHERE id = #{slot}")
+    long version(long slot);
+
+    record Waiting(long appointmentId, long sortSeq) {}
+
+    @Select("SELECT appointment_id, sort_seq FROM visit_queue WHERE slot_id=#{slot} AND status='WAITING'")
+    @ConstructorArgs({
+            @Arg(column = "appointment_id", javaType = long.class),
+            @Arg(column = "sort_seq", javaType = long.class)
+    })
+    java.util.List<Waiting> waiting(long slot);
+
+    record Audience(long owner, long doctor) {}
+
+    @Select("""
+            SELECT a.owner_user_id, s.doctor_id FROM appointment a JOIN clinic_slot s ON a.slot_id=s.id
+            WHERE a.id=#{id}
+            """)
+    Audience audience(long id);
+
     // 调用者已锁定排班。已完成的记录也参与两种序号的计算。
     @Insert("""
             INSERT INTO visit_queue (slot_id, appointment_id, queue_no, sort_seq, status, checked_in_at)

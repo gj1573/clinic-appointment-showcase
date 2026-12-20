@@ -58,7 +58,7 @@ class VisitServiceTest {
     void onlyMatchingBookingAndQueueCanAdvance() {
         for (String status : new String[]{"BOOKED", "SEEN", "CANCELLED", "PENDING", "EXPIRED"}) {
             for (String progress : new String[]{null, "WAITING", "CALLED", "MISSED", "IN_SERVICE", "COMPLETED"}) {
-                var ticket = progress == null ? null : new Appointment.Ticket(1, progress, 1, SlotPeriod.AM.startsAt(day));
+                var ticket = progress == null ? null : new Appointment.Ticket(1, progress, 1, SlotPeriod.AM.startsAt(day), 1);
                 var row = new Appointment(1, 1, "小禾", 1, "林医生", "内科", day, SlotPeriod.AM, status, null, false, ticket, null, null, null, null, null);
                 check(row, "BOOKED", "CALLED", status.equals("BOOKED") && "CALLED".equals(progress));
                 check(row, "BOOKED", "MISSED", status.equals("BOOKED") && "MISSED".equals(progress));
@@ -69,7 +69,7 @@ class VisitServiceTest {
 
     @Test
     void onlyDisplayedRoundCanAdvance() {
-        var ticket = new Appointment.Ticket(1, "CALLED", 2, SlotPeriod.AM.startsAt(day));
+        var ticket = new Appointment.Ticket(1, "CALLED", 2, SlotPeriod.AM.startsAt(day), 1);
         var row = new Appointment(1, 1, "小禾", 1, "林医生", "内科", day, SlotPeriod.AM, "BOOKED", null, false, ticket, null, null, null, null, null);
         VisitService.requireRound(row, 2);
         for (int stale : new int[]{1, 3}) {

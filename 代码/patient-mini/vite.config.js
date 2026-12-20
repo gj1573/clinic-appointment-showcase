@@ -5,6 +5,7 @@ import uni from '@dcloudio/vite-plugin-uni'
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), 'CLINIC_')
   const proxy = {
+    '/ws/visits': { target: env.CLINIC_DEV_API_TARGET || 'http://127.0.0.1:8091', ws: true },
     '/api': {
       target: env.CLINIC_DEV_API_TARGET || 'http://127.0.0.1:8091',
       configure(serverProxy) {

@@ -24,7 +24,10 @@ const clean = value => [root,demo,jwt,app,test].reduce((s,v)=>s.replaceAll(v,'**
 const log = (file,text) => appendFileSync(join(out,file),clean(text))
 const env = {...process.env}
 for (const key in env) if (/^(CLINIC_|MYSQL_|SPRING_|VITE_CLINIC_)/i.test(key)) delete env[key]
-const web = process.argv.includes('--web')
+const chapter12 = process.argv.includes('--chapter12')
+const combined = chapter12 && !process.argv.includes('--push') && !process.argv.includes('--cache')
+const web = process.argv.includes('--web') || combined
+const cache = chapter12 && !process.argv.includes('--push')
 const mysqlPort = web ? 13612 : 13611, redisPort = 16611, port = web ? 18611 : 18613
 const jar = join(work,'clinic.jar')
 copyFileSync(join(backend,'clinic-server/target/clinic-server-1.0.0-SNAPSHOT.jar'),jar)
@@ -32,7 +35,7 @@ const children = new Set()
 const options = {windowsHide:true,encoding:'utf8',cwd:work,env}
 const suites = process.argv.slice(2).filter(s=>!s.startsWith('--'))
 assert.ok(suites.every(s=>['C','D','F','G','H','I','J','K4'].includes(s)))
-const selected = name => !web && (!suites.length || suites.includes(name))
+const selected = name => chapter12 ? combined && ['F','G'].includes(name) : !web && (!suites.length || suites.includes(name))
 console.log({work,out})
 
 function run(exe,args,extra={}) {
@@ -72,15 +75,15 @@ async function wait(child,check) {
 }
 const sql = (input,database) => run('mysql',['--no-defaults','--protocol=TCP','-h127.0.0.1','-P'+mysqlPort,'-uroot',
   '--default-character-set=utf8mb4','-BN',...(database?[database]:[])],{input,env:{...env,MYSQL_PWD:root}})
-const schema = ['01-init','02-clinic-slot','03-appointment','06-visit-queue','07-visit-round','08-attendance','09-suspension','10-confirmation']
-const scriptsFor = (db,n=8) => schema.slice(0,n).map(name=>read('../sql/'+name+'.sql')).join('\n').replaceAll('clinic_appointment', db)
+const schema = ['01-init','02-clinic-slot','03-appointment','06-visit-queue','07-visit-round','08-attendance','09-suspension','10-confirmation','12-visit-version']
+const scriptsFor = (db,n=schema.length) => schema.slice(0,n).map(name=>read('../sql/'+name+'.sql')).join('\n').replaceAll('clinic_appointment', db)
 const snapshot = `SELECT s.id,s.capacity,s.remaining,a.id,a.status,q.queue_no,q.round_no,q.sort_seq,q.status,
  a.attendance,e.status,e.attempts,n.event_id FROM clinic_slot s LEFT JOIN appointment a ON s.id=a.slot_id
  LEFT JOIN visit_queue q ON q.appointment_id=a.id LEFT JOIN notification_event e ON e.appointment_id=a.id
  LEFT JOIN notification n ON n.event_id=e.id ORDER BY s.id,a.id;`
 let daemon, group, ctx, api, extraApi, db
 async function database() {
-  for (const p of [mysqlPort,port,...(web?[15611,15612]:[redisPort,port+1])]) {
+  for (const p of [mysqlPort,port,...(web?[15611,15612]:[port+1]),...(selected('K4') || cache?[redisPort]:[])]) {
     const server=createServer().listen(p,'127.0.0.1')
     await once(server,'listening')
     server.close()
@@ -103,7 +106,7 @@ async function database() {
 async function prepare(name,ch,legacy=false) {
   group=name
   db='clinic_ch'+ch+'_k11_'+name.toLowerCase()
-  assert.match(db,/^clinic_ch(0[4-9]|1[01])_k11_[a-z0-9]+$/)
+  assert.match(db,/^clinic_ch(0[4-9]|1[012])_k11_[a-z0-9]+$/)
   const clock=join(work,db+'.txt')
   writeFileSync(clock,ch==='08'?'2035-01-02T10:00:00+08:00':'2035-01-01T08:30:00+08:00')
   ctx={...env,CLINIC_TEST_GROUP:group,CLINIC_TEST_TRACE:join(out,group+'.jsonl'),
@@ -139,7 +142,8 @@ async function launch({second=false,demoOn=true,confirm=true,limit=0,initial=0}=
     CLINIC_CONFIRMATION_ENABLED:String(confirm),CLINIC_JWT_SECRET:jwt,CLINIC_STAFF_ORIGIN:'http://localhost:15611',
     CLINIC_NOTIFY_INITIAL_MS:String(initial),CLINIC_NOTIFY_DELAY_MS:'500',CLINIC_CLOSING_DELAY_MS:'1000',
     CLINIC_EXPIRY_BATCH_SIZE:'3',CLINIC_EXPIRY_DELAY_MS:'500',CLINIC_BOOKING_REDIS_LIMIT:String(limit),
-    CLINIC_REDIS_PORT:String(redisPort),CLINIC_BOOKING_REDIS_KEY_PREFIX:db}
+    CLINIC_REDIS_PORT:String(redisPort),CLINIC_BOOKING_REDIS_KEY_PREFIX:db,
+    CLINIC_VISIT_CACHE_ENABLED:String(cache),CLINIC_VISIT_CACHE_PREFIX:db+':visits'}
   if(!second) ctx.CLINIC_CONFIRMATION_ENABLED=String(confirm)
   const child=start('java',['-Dfile.encoding=UTF-8',...args],group+'-'+p+'.log',{cwd:join(backend,'clinic-server'),env:conf})
   if(second) extraApi=child
@@ -268,22 +272,46 @@ async function regression() {
     await finish()
   }
 }
-async function browser() {
-  await prepare('K2','11')
-  await launch()
+async function previews() {
   for(const [dir,p] of [['staff-web',15611],['patient-mini',15612]]) {
     const child=start(process.execPath,['node_modules/vite/bin/vite.js','preview','--strictPort','--port',String(p),
       ...(p===15612?['--outDir','dist/build/h5']:[])],dir+'.log',
       {cwd:resolve(backend,'..',dir),env:{...env,CLINIC_DEV_API_TARGET:ctx.CLINIC_TEST_API}})
     await wait(child,()=>fetch('http://localhost:'+p).then(r=>r.ok,()=>false))
   }
+}
+async function browser() {
+  await prepare('K2','11')
+  await launch()
+  await previews()
   const {testBrowser}=await import('./browser-ch11.mjs')
   await testBrowser({out,demo,ctx,jwt,query:q=>sql(q,db),dump,restart:async()=>{await stop(api);await launch()}})
   await finish()
 }
+async function visits() {
+  let redis
+  async function startRedis() {
+    redis=start('redis-server',['--bind','127.0.0.1','--port',String(redisPort),'--appendonly','no','--save',''],'redis.log')
+    await wait(redis,()=>/ready to accept connections/i.test(redis.output))
+  }
+  if(cache) await startRedis()
+  await prepare('L','12')
+  await launch({limit:cache?4:0})
+  if(combined) await previews()
+  Object.assign(process.env,ctx)
+  const {verifyVisits}=await import('./verify-ch12.mjs')
+  await verifyVisits({cache,combined,out,jwt,demo,redisPort,log:line=>log('L.txt',line+'\n'),
+    restart:async()=>{await stop(api);await launch({limit:4})},offline:()=>stop(redis)})
+  await finish()
+  if(combined) {
+    await startRedis()
+    await regression()
+  }
+}
 try {
   await database()
-  if(web) await browser()
+  if(chapter12) await visits()
+  else if(web) await browser()
   else await regression()
   console.log('OK',out)
 } catch(error) {

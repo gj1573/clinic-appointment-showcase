@@ -9,6 +9,7 @@ import com.clinic.model.Appointment;
 import com.clinic.model.ClinicSlot;
 import com.clinic.model.SlotPeriod;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -28,11 +29,16 @@ public class VisitService {
     private final AppointmentMapper appointments;
     private final ClinicSlotMapper slots;
     private final VisitMapper visits;
+    private final ApplicationEventPublisher events;
+    private final VisitQueueCache cache;
     private final Clock clock;
     private final TransactionTemplate transaction;
 
     public VisitService(AppointmentMapper appointments, ClinicSlotMapper slots, VisitMapper visits,
-                        Clock clock, PlatformTransactionManager manager) {
+                        Clock clock, PlatformTransactionManager manager, ApplicationEventPublisher events,
+                        VisitQueueCache cache) {
+        this.cache = cache;
+        this.events = events;
         this.appointments = appointments;
         this.slots = slots;
         this.visits = visits;
@@ -61,7 +67,8 @@ public class VisitService {
                 case "CALLED", "IN_SERVICE" -> current = row;
             }
         }
-        return new QueueView(current, waiting, missed);
+        missed.sort(VisitQueueCache.ORDER);
+        return new QueueView(current, cache.order(slot, waiting), missed);
     }
 
     public Appointment checkIn(long owner, long id) {
@@ -77,7 +84,7 @@ public class VisitService {
     public Appointment callNext(long doctor, long slot, String key) {
         owned(slots.findOwned(slot, doctor));
         try {
-            return transaction.execute(tx -> {
+            Appointment result = transaction.execute(tx -> {
                 owned(slots.lockById(slot));
                 ClinicSlot schedule = owned(slots.findOwned(slot, doctor));
                 Operation previous = visits.doctorRequest(doctor, key);
@@ -92,9 +99,12 @@ public class VisitService {
                 if (id == null) throw conflict("暂无等待叫号的患者");
                 if (visits.call(id, now) != 1) throw conflict("候诊状态已变化，请刷新后重试");
                 Appointment called = owned(appointments.findByDoctor(id, doctor));
+                changed(called);
                 visits.record(doctor, null, key, new Operation("CALL_NEXT", slot, id, called.queue().round()), now);
                 return called;
             });
+            cache.rebuild(slot);
+            return result;
         } catch (DuplicateKeyException duplicate) {
             // 同一排班已串行化，跨排班抢占同一请求键时回滚整个操作。
             if (visits.doctorRequest(doctor, key) != null) throw keyConflict();
@@ -189,10 +199,21 @@ public class VisitService {
     // 初查在事务外，避免锁内命中 MyBatis 一级缓存。锁定排班后复核归属与状态。
     private Appointment change(Supplier<Appointment> find, Function<Appointment, Appointment> action) {
         Appointment initial = owned(find.get());
-        return transaction.execute(tx -> {
+        Appointment result = transaction.execute(tx -> {
             owned(slots.lockById(initial.slotId()));
-            return action.apply(owned(find.get())).asOf(clock.instant());
+            Appointment before = owned(find.get());
+            Appointment after = action.apply(before);
+            if (!before.equals(after)) changed(after);
+            return after.asOf(clock.instant());
         });
+        cache.rebuild(initial.slotId());
+        return result;
+    }
+
+    private void changed(Appointment row) {
+        visits.advanceVersion(row.slotId());
+        events.publishEvent(new VisitSocket.Change(row.id(), row.slotId(),
+                visits.version(row.slotId()), visits.audience(row.id())));
     }
 
     static LocalDateTime openTime(Clock clock, LocalDate date, SlotPeriod period) {

@@ -1,4 +1,4 @@
-const baseUrl = (import.meta.env.VITE_CLINIC_API_BASE || 'http://127.0.0.1:8091').replace(/\/+$/, '')
+export const baseUrl = (import.meta.env.VITE_CLINIC_API_BASE || 'http://127.0.0.1:8091').replace(/\/+$/, '')
 
 // 工作台直接请求后端，统一设置令牌、十秒超时和错误状态。
 async function request(path, { method = 'GET', body, token } = {}) {

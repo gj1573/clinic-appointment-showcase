@@ -43,6 +43,12 @@ public class JwtTokens {
     }
 
     public Identity read(String token) {
+        return verify(token).identity();
+    }
+
+    public record Session(Identity identity, Instant expiresAt) {}
+
+    public Session verify(String token) {
         try {
             // JWT 解析器校验签名、签发方和有效期，随后补充校验身份字段及演示开关。
             var claims = parser.parseSignedClaims(token).getPayload();
@@ -52,7 +58,7 @@ public class JwtTokens {
                     || (!demoEnabled && Boolean.TRUE.equals(claims.get("demo", Boolean.class)))) {
                 throw new IllegalArgumentException("Invalid identity claims");
             }
-            return new Identity(id, Identity.Role.valueOf(role));
+            return new Session(new Identity(id, Identity.Role.valueOf(role)), claims.getExpiration().toInstant());
         } catch (JwtException | IllegalArgumentException exception) {
             throw new ApiException(HttpStatus.UNAUTHORIZED, "登录已失效，请重新登录");
         }

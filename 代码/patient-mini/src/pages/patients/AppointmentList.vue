@@ -1,6 +1,7 @@
 <template>
   <view class="card">
     <view class="heading">{{ detailId ? '预约详情' : '我的预约' }}</view>
+    <view class="muted" role="status">{{ connection }}</view>
     <view v-if="actionError" class="error" role="alert">{{ actionError }}</view>
     <view v-if="notice" class="status" role="status">{{ notice }}</view>
     <view v-if="loading" class="muted">正在查询预约…</view>
@@ -83,6 +84,7 @@
 import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { appointmentDetail, cancelAppointment, checkIn, confirmAppointment, listAppointments, requeue } from '../../api'
 import { newRequestId } from '../../requestId'
+import { watchVisits } from '../../visitSocket'
 
 // 查询当前账号的预约、展示业务状态，并发起取消。
 const props = defineProps({ token: { type: String, required: true }, initialId: Number, resume: Number })
@@ -119,12 +121,22 @@ let version = 0
 // 组件卸载后忽略尚未返回的查询和取消回调。
 let active = true
 
-let timer
-onMounted(refresh)
-watch(() => props.resume, () => {
-  if (busyId.value === null) refresh()
+let timer, disconnect, deferred = false
+const connection = ref('正在连接实时服务…')
+function sync(id) {
+  if (!active || (id && detailId.value && id !== detailId.value)) return
+  if (busyId.value !== null) deferred = true
+  else refresh()
+}
+onMounted(() => {
+  refresh()
+  disconnect = watchVisits(props.token, sync, value => { connection.value = value })
 })
-onUnmounted(() => { active = false; clearInterval(timer) })
+watch(() => props.resume, () => sync())
+watch(busyId, value => {
+  if (value === null && deferred) sync()
+})
+onUnmounted(() => { active = false; disconnect?.(); clearInterval(timer) })
 
 // 设备只负责显示剩余时间。到点重查同一预约，不在本地修改状态或发起新占号。
 function display(result) {
@@ -153,6 +165,7 @@ function open(id) {
 }
 
 async function refresh() {
+  deferred = false
   clearInterval(timer)
   const request = ++version
   loading.value = true

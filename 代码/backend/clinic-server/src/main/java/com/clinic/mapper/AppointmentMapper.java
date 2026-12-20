@@ -20,7 +20,7 @@ public interface AppointmentMapper {
             SELECT a.id, a.patient_id, p.display_name AS patient_name, a.slot_id,
                    doctor.name AS doctor_name, d.name AS department_name,
                    s.service_date, s.period, a.status, a.attendance, s.closed_at IS NOT NULL AS ended,
-                   q.queue_no, q.status AS queue_status, q.round_no, q.checked_in_at, a.cancelled_by, a.cancel_reason, a.cancelled_at, a.expires_at
+                   q.queue_no, q.status AS queue_status, q.round_no, q.checked_in_at, q.sort_seq, a.cancelled_by, a.cancel_reason, a.cancelled_at, a.expires_at
             FROM appointment a
             LEFT JOIN visit_queue q ON q.appointment_id = a.id
             JOIN patient_profile p ON p.id = a.patient_id
@@ -56,6 +56,7 @@ public interface AppointmentMapper {
             @Arg(column = "queue_status", javaType = String.class),
             @Arg(column = "round_no", javaType = Integer.class),
             @Arg(column = "checked_in_at", javaType = java.time.LocalDateTime.class),
+            @Arg(column = "sort_seq", javaType = Long.class),
             @Arg(column = "cancelled_by", javaType = String.class),
             @Arg(column = "cancel_reason", javaType = String.class),
             @Arg(column = "cancelled_at", javaType = java.time.LocalDateTime.class),
@@ -88,7 +89,6 @@ public interface AppointmentMapper {
     @Select(APPOINTMENTS + """
             WHERE s.doctor_id = #{doctorId} AND a.slot_id = #{slotId}
               AND q.status IN ('WAITING', 'CALLED', 'IN_SERVICE', 'MISSED')
-            ORDER BY q.sort_seq, q.id
             """)
     @ResultMap("appointment")
     List<Appointment> activeQueue(@Param("doctorId") long doctorId, @Param("slotId") long slotId);

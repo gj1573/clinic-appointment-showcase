@@ -52,7 +52,7 @@
       <notification-list v-if="section === 'inbox'" :token="token" @expired="signOut" @open="showAppointments" />
       <template v-if="section === 'appointments'">
         <view v-if="bookingNotice" class="card success" role="status">{{ bookingNotice }}</view>
-        <appointment-list :key="appointmentId" :initial-id="appointmentId" :token="token" :resume="resume"
+        <appointment-list :key="sessionVersion + ':' + appointmentId" :initial-id="appointmentId" :token="token" :resume="resume"
                           @pending-detail="rememberPending"
                           @expired="signOut" @reselect="showSlots()" @cancel-start="bookingNotice = ''" />
       </template>

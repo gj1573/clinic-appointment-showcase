@@ -25,6 +25,9 @@ logging:
     org.springframework.web.client.RestTemplate: INFO
     org.springframework.web.servlet.mvc.method.annotation: INFO
 clinic:
+  visits:
+    cache-enabled: ${CLINIC_VISIT_CACHE_ENABLED:false}
+    cache-prefix: ${CLINIC_VISIT_CACHE_PREFIX:clinic:visits}
   # 上限为 0 表示关闭 Redis 准入。同一数据库的实例需要共享键前缀。
   booking:
     confirmation-enabled: ${CLINIC_CONFIRMATION_ENABLED:false}

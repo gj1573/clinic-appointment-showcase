@@ -24,6 +24,7 @@ public class ReadinessController {
         if (availability.getReadinessState() == ReadinessState.ACCEPTING_TRAFFIC) {
             try {
                 jdbc.queryForList("SELECT expires_at FROM appointment LIMIT 0");
+                jdbc.queryForList("SELECT queue_version FROM clinic_slot LIMIT 0");
                 return ResponseEntity.ok().build();
             } catch (DataAccessException ignored) {
                 // 禁止返回连接信息和数据库异常。

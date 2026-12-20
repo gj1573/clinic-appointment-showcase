@@ -13,16 +13,17 @@ public record Appointment(long id, long patientId, String patientName, long slot
                           SlotPeriod period, String status, String attendance, boolean ended, Ticket queue,
                           String cancelledBy, String cancelReason, OffsetDateTime cancelledAt,
                           OffsetDateTime expiresAt, OffsetDateTime serverNow) {
-    public record Ticket(int number, String status, int round, OffsetDateTime checkedInAt) {}
+    public record Ticket(int number, String status, int round, OffsetDateTime checkedInAt,
+                         @com.fasterxml.jackson.annotation.JsonIgnore long sortSeq) {}
 
     // LEFT JOIN 为空时保留 null，尤其是升级前已接诊的预约。
     public Appointment(long id, long patientId, String patientName, long slotId, String doctorName,
                        String departmentName, LocalDate date, SlotPeriod period, String status,
                        String attendance, boolean ended, Integer number, String queueStatus, Integer round, LocalDateTime checkedInAt,
-                       String cancelledBy, String cancelReason, LocalDateTime cancelledAt, LocalDateTime expiresAt) {
+                       Long sortSeq, String cancelledBy, String cancelReason, LocalDateTime cancelledAt, LocalDateTime expiresAt) {
         this(id, patientId, patientName, slotId, doctorName, departmentName, date, period, status, attendance, ended,
                 number == null ? null : new Ticket(number, queueStatus, round,
-                        checkedInAt.atZone(SlotPeriod.HOSPITAL_ZONE).toOffsetDateTime()), cancelledBy, cancelReason,
+                        checkedInAt.atZone(SlotPeriod.HOSPITAL_ZONE).toOffsetDateTime(), sortSeq), cancelledBy, cancelReason,
                 cancelledAt == null ? null : cancelledAt.atZone(SlotPeriod.HOSPITAL_ZONE).toOffsetDateTime(),
                 expiresAt == null ? null : expiresAt.atZone(SlotPeriod.HOSPITAL_ZONE).toOffsetDateTime(), null);
     }
