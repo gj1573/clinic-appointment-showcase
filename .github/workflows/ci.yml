@@ -36,6 +36,9 @@ jobs:
           - suite: suspension
             database: clinic_ch09_ci
             script: verify-ch09.mjs
+          - suite: confirmation
+            database: clinic_ch10_ci
+            script: verify-ch10.mjs
     services:
       mysql:
         image: mysql:8.0
@@ -63,6 +66,17 @@ jobs:
         with:
           node-version: '24'
       - run: mvn -B -ntp verify
+      - name: Seed three appointments before upgrading the confirmation test database
+        if: matrix.suite == 'confirmation'
+        env:
+          MYSQL_PWD: ci-only
+          DB_PORT: ${{ job.services.mysql.ports[3306] }}
+        run: |
+          {
+            sed 's/clinic_appointment/clinic_ch10_ci/g' sql/01-init.sql
+            cat sql/02-clinic-slot.sql sql/03-appointment.sql
+            cat "$GITHUB_WORKSPACE/.github/fixtures/confirmation-legacy.sql"
+          } | mysql -h 127.0.0.1 -P "$DB_PORT" -u root --default-character-set=utf8mb4
       - name: Initialize disposable database
         shell: pwsh
         env:
@@ -91,7 +105,7 @@ jobs:
           cd clinic-server
           echo '2035-01-01T08:55:00+08:00' > "$CLINIC_TEST_CLOCK_FILE"
 
-          start_server() {
+          launch_server() {
             if [[ "$SUITE" == booking ]]; then
               java -jar target/clinic-server-*.jar &
             else
@@ -99,6 +113,10 @@ jobs:
                 -cp target/clinic-server-*.jar org.springframework.boot.loader.PropertiesLauncher &
             fi
             server=$!
+          }
+
+          start_server() {
+            launch_server
             # On restart the accounts already exist, so also wait for the new HTTP listener.
             for attempt in {1..60}; do
               kill -0 "$server"
@@ -115,6 +133,10 @@ jobs:
 
           if [[ "$SUITE" == closing ]]; then
             export CLINIC_CLOSING_DELAY_MS=2000
+          elif [[ "$SUITE" == confirmation ]]; then
+            export CLINIC_CONFIRMATION_ENABLED=true
+            export CLINIC_EXPIRY_BATCH_SIZE=3
+            export CLINIC_EXPIRY_DELAY_MS=500
           fi
           start_server
           trap 'kill "$server" 2>/dev/null || true' EXIT
@@ -148,6 +170,10 @@ jobs:
             unset CLINIC_NOTIFY_INITIAL_MS
             start_server
             node "../scripts/$SCRIPT" --after-restart "$slot"
+            exit 0
+          fi
+          if [[ "$SUITE" == confirmation ]]; then
+            source "$GITHUB_WORKSPACE/.github/scripts/confirmation.sh"
             exit 0
           fi
           if [[ "$SUITE" != requeue ]]; then

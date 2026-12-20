@@ -29,7 +29,7 @@ public class SuspensionService {
         this.clock = clock;
     }
 
-    public record Summary(long slotId, String status, boolean canSuspend, int affected, int cancelled,
+    public record Summary(long slotId, String status, boolean canSuspend, int affected, int unconfirmed, int cancelled,
                           int sent, int pending, int failed, String failureReason,
                           String reason, Long suspendedBy, OffsetDateTime suspendedAt) {}
 
@@ -37,10 +37,11 @@ public class SuspensionService {
     public Summary summary(long id) {
         var slot = require(id, false);
         boolean open = "OPEN".equals(slot.status());
-        var audit = suspensions.audit(id);
+        var instant = clock.instant();
+        var audit = suspensions.audit(id, LocalDateTime.ofInstant(instant, SlotPeriod.HOSPITAL_ZONE));
         var counts = events.counts(id);
-        return new Summary(id, slot.status(), slot.openBeforeStart(clock.instant()) && !slots.closed(id),
-                open ? audit.booked() : audit.cancelled(), audit.cancelled(),
+        return new Summary(id, slot.status(), slot.openBeforeStart(instant) && !slots.closed(id),
+                open ? audit.booked() + audit.unconfirmed() : audit.cancelled(), audit.unconfirmed(), audit.cancelled(),
                 counts.sent(), counts.pending(), counts.failed(), counts.failureReason(),
                 audit.reason(), audit.admin(), audit.time() == null ? null :
                 audit.time().atZone(SlotPeriod.HOSPITAL_ZONE).toOffsetDateTime());
@@ -62,12 +63,15 @@ public class SuspensionService {
         if (suspensions.suspend(id, admin, reason, now) != 1) {
             throw new ApiException(HttpStatus.CONFLICT, "排班状态已变化，请刷新");
         }
+        int expired = suspensions.expire(id, now);
         int changed = suspensions.cancel(id, reason, now);
+        int released = expired + changed;
         // 如时钟回拨前已有接诊或签到，拒绝整场操作，避免只停掉部分预约。
-        if (changed != slot.capacity() - slot.remaining()) {
+        if (released != slot.capacity() - slot.remaining()) {
             throw new ApiException(HttpStatus.CONFLICT, "排班占号与可取消预约不符，请核对");
         }
-        if (changed > 0 && (suspensions.restore(id, changed) != 1 || suspensions.enqueue(id) != changed)) {
+        if ((released > 0 && suspensions.restore(id, released) != 1)
+                || (changed > 0 && suspensions.enqueue(id) != changed)) {
             throw new IllegalStateException("停诊回补或通知数量异常 " + id);
         }
         return summary(id);

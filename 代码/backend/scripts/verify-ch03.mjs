@@ -30,10 +30,11 @@ function mysql(query) {
 }
 
 function httpCall(origin, path, token, body) {
-  const data = body === undefined ? null : JSON.stringify(body)
+  // undefined 表示 GET，null 表示空体 POST。
+  const data = body == null ? null : JSON.stringify(body)
   return new Promise((resolve, reject) => {
     const req = request(new URL(path, origin), {
-      method: data === null ? 'GET' : 'POST',
+      method: body === undefined ? 'GET' : 'POST',
       agent: false,
       headers: {
         ...(token && { Authorization: 'Bearer ' + token }),
@@ -300,14 +301,30 @@ if (process.env.CLINIC_TEST_REDIS_API) {
 }
 
 async function verifyBooking() {
+  const pending = process.env.CLINIC_CONFIRMATION_ENABLED === 'true'
+  async function verifyStatus(slot, id) {
+    const detail = appointmentPath + '/' + id
+    const before = ok(await call(detail, a))
+    assert.equal(before.status, pending ? 'PENDING' : 'BOOKED')
+    if (!pending) return
+    assert.ok(before.expiresAt && before.serverNow)
+    const occupied = snapshot(slot.id)
+    const confirmed = ok(await call(detail + '/confirm', a, null))
+    assert.deepEqual([confirmed.id, confirmed.status], [id, 'BOOKED'])
+    assert.deepEqual(snapshot(slot.id), occupied)
+    console.log('确认不再扣号', slot.id, id, before.expiresAt, occupied.remaining)
+  }
   const c1 = await publish(admin, doctor, 1)
   const changedSlot = await publish(admin, doctor, 1)
   const original = newBooking(patientA, c1.id)
   const committed = await loseFirstResponse(a, original)
   assert.deepEqual(snapshot(c1.id), { capacity: 1, remaining: 0, rows: 1, activeRows: 1 })
   const replay = await book(a, original)
-  assert.deepEqual(ok(replay), ok(committed))
-  assert.equal(replay.data.status, 'BOOKED')
+  const { serverNow, ...current } = ok(replay)
+  const { serverNow: originalTime, ...saved } = ok(committed)
+  assert.deepEqual(current, saved)
+  assert.equal(current.status, pending ? 'PENDING' : 'BOOKED')
+  if (pending) assert.ok(Date.parse(serverNow) >= Date.parse(originalTime))
   assert.equal(replay.data.startsAt, c1.startsAt)
   const duplicate = await book(a, newBooking(patientA, c1.id))
   assert.equal(duplicate.msg, '该就诊人已有此排班的预约')
@@ -318,6 +335,7 @@ async function verifyBooking() {
   report('C1（首个 200 仅代理收到，客户端断开）', c1,
     [committed, replay, duplicate, changePatient, changeSlot], { 200: 2, 409: 3 }, 1)
   assert.deepEqual(snapshot(changedSlot.id), { capacity: 1, remaining: 1, rows: 0, activeRows: 0 })
+  await verifyStatus(c1, replay.data.id)
 
   const c2 = await publish(admin, doctor, 1, 'PM')
   const contenders = await Promise.all(Array.from({ length: 20 }, (_, index) => addPatient(a, 'R' + index)))
@@ -325,6 +343,7 @@ async function verifyBooking() {
   const c2Payloads = contenders.map(patientId => newBooking(patientId, c2.id))
   assert.equal(new Set(c2Payloads.map(payload => payload.requestId)).size, 20)
   const [c2Id] = report('C2', c2, await startTogether(a, c2Payloads), { 200: 1, 409: 19 }, 1)
+  await verifyStatus(c2, c2Id)
 
   const foreign = await publish(admin, doctor, 1)
   report('C3 归属', foreign, [await book(a, newBooking(patientB, foreign.id))], { 404: 1 }, 0)
@@ -333,6 +352,7 @@ async function verifyBooking() {
   const c3Payload = newBooking(anotherA, c3.id)
   const [c3Id] = report('C3 同键并发', c3,
     await raceReplays(a, c3Payload), { 200: 10 }, 1)
+  await verifyStatus(c3, c3Id)
 
   const aRecords = ok(await call(appointmentPath, a))
   assert.deepEqual(aRecords.slice(0, 3).map(row => row.id), [c3Id, c2Id, replay.data.id])

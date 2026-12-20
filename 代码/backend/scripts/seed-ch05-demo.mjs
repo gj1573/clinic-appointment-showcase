@@ -17,7 +17,7 @@ async function request(path, token, body) {
       ...(token && { Authorization: 'Bearer ' + token }),
       ...(body !== undefined && { 'Content-Type': 'application/json' })
     },
-    body: body === undefined ? undefined : JSON.stringify(body),
+    body: body == null ? undefined : JSON.stringify(body),
     signal: AbortSignal.timeout(10000)
   })
   const result = await response.json()
@@ -57,9 +57,10 @@ const yu = await ensurePatient(patientB, '演示小雨')
 // 先挂小雨，后挂小禾。日期和账号确定各自的重放键。
 async function book(token, patient, prefix) {
   const requestId = prefix + '-0000-4000-8000-' + date.replaceAll('-', '').padStart(12, '0')
-  const row = await request('/api/user/appointments', token, {
+  let row = await request('/api/user/appointments', token, {
     patientId: patient.id, slotId: morning.id, requestId
   })
+  if (row.status === 'PENDING') row = await request(`/api/user/appointments/${row.id}/confirm`, token, null)
   if (row.status !== 'BOOKED' || row.queue) throw new Error(`预约 ${row.id} 已使用，请换一个空日期`)
   return row
 }

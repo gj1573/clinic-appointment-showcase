@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import {
   requireSandbox, mysql, get, post, expect, snapshot, setClock, locked, waitForLocks, nextDate,
-  followingDay, staff, patient, fixture, db, patientPath, doctorPath, cancel, see, queue
+  followingDay, staff, patient, fixture, db, patientPath, doctorPath, cancel, see, queue, bookConfirmed
 } from './acceptance.mjs'
 
 requireSandbox('08')
@@ -54,7 +54,7 @@ async function book(slot, names) {
     const patientId = expect(await post('/api/user/patients', a, { displayName }), 200).id
     assert.equal(mysql(`SELECT display_name FROM patient_profile WHERE id=${patientId}`), displayName)
     const requestId = randomUUID()
-    const row = expect(await post(patientPath, a, { slotId: slot.id, patientId, requestId }), 200)
+    const row = expect(await bookConfirmed(a, { slotId: slot.id, patientId, requestId }), 200)
     assert.equal(mysql(`SELECT request_id FROM appointment WHERE id=${row.id} AND slot_id=${slot.id}`), requestId)
     assert.equal(row.endsAt, slot.endsAt)
     ids.push(row.id)

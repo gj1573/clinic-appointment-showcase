@@ -64,6 +64,15 @@ function call(method, path, token, body) {
 
 const get = (path, token) => call('GET', path, token)
 const post = (path, token, body) => call('POST', path, token, body)
+// 仅用于需要已挂号的夹具。争锁、原键重放等场景仍直接调用 post。
+async function bookConfirmed(token, body) {
+  const response = await post(patientPath, token, body)
+  if (response.data?.status !== 'PENDING') return response
+  const confirmed = await post(`${patientPath}/${response.data.id}/confirm`, token)
+  assert.equal(expect(confirmed, 200).status, 'BOOKED')
+  return confirmed
+}
+export { bookConfirmed }
 const cancel = (token, id) => post(`${patientPath}/${id}/cancel`, token)
 const see = (token, id, round = 1) => post(`${doctorPath}/${id}/see`, token, { round })
 const queue = (token, date) => get(`${doctorPath}?date=${date}`, token)
@@ -83,17 +92,19 @@ function snapshot(slot) {
     SELECT s.capacity, s.remaining, COUNT(a.id),
            SUM(CASE WHEN a.status = 'BOOKED' THEN 1 ELSE 0 END),
            SUM(CASE WHEN a.status = 'SEEN' THEN 1 ELSE 0 END),
-           SUM(CASE WHEN a.status = 'CANCELLED' THEN 1 ELSE 0 END)
+           SUM(CASE WHEN a.status = 'CANCELLED' THEN 1 ELSE 0 END),
+           SUM(CASE WHEN a.status = 'PENDING' THEN 1 ELSE 0 END),
+           SUM(CASE WHEN a.status = 'EXPIRED' THEN 1 ELSE 0 END)
     FROM clinic_slot s LEFT JOIN appointment a ON a.slot_id = s.id
     WHERE s.id = ${slot.id} GROUP BY s.id;
   `)
   assert.ok(result, '验收 API 和验收脚本应连接同一个独立库')
-  const [capacity, remaining, rows, booked, seen, cancelled] = result.split('\t').map(Number)
+  const [capacity, remaining, rows, booked, seen, cancelled, pending, expired] = result.split('\t').map(Number)
   assert.equal(capacity, slot.capacity)
   assert.ok(remaining >= 0 && remaining <= capacity)
-  assert.equal(capacity - remaining, booked + seen)
-  assert.equal(rows, booked + seen + cancelled)
-  return { capacity, remaining, rows, booked, seen, cancelled }
+  assert.equal(capacity - remaining, pending + booked + seen)
+  assert.equal(rows, pending + booked + seen + cancelled + expired)
+  return { capacity, remaining, rows, booked, seen, cancelled, pending, expired }
 }
 
 function report(name, slot, before, responses, ids) {
@@ -141,8 +152,8 @@ async function locked(table, id, work) {
   }
 }
 
-async function waitForLocks(table, id, expected) {
-  for (let attempt = 0; attempt < 60; attempt++) {
+async function waitForLocks(table, id, expected, attempts = 60) {
+  for (let attempt = 0; attempt < attempts; attempt++) {
     const waiting = Number(mysql(`
       SELECT COUNT(DISTINCT w.REQUESTING_ENGINE_TRANSACTION_ID)
       FROM performance_schema.data_lock_waits w

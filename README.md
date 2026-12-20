@@ -32,6 +32,21 @@ cd clinic-appointment-showcase
 
 ![挂号成功扣 1 个号。开诊前取消补回 1 个号，当天开诊后接诊不改变余号。](资料/预约流程.svg)
 
+## 确认请求在截止前发出，为什么仍会过期
+
+默认直接挂号。设置 `CLINIC_CONFIRMATION_ENABLED=true` 并重启后，患者先提交占号，再确认预约。截止时间取**占号后 15 分钟和开诊时间中较早的一个**。例如 08:55 占上午场的号，需要在 09:00 前确认。确认不再扣号，医生此时才能在名单中看到患者。
+
+两笔预约都在 08:45 截止。下面是同一套 MySQL 测试中两次确认的结果。
+
+| 确认请求的进度 | 结果 | 余号 |
+| --- | --- | --- |
+| 08:44:59 拿到排班锁，超时任务随后等待 | 确认成功，后续扫描保留 `BOOKED` | 0 |
+| 08:44:59 已在等锁，08:45:01 才拿到锁 | 确认返回 HTTP 409，任务将预约改为 `EXPIRED` | 1 |
+
+[预约服务](代码/backend/clinic-server/src/main/java/com/clinic/service/AppointmentService.java)以拿到排班锁后的医院时间判断是否允许确认。[超时任务](代码/backend/clinic-server/src/main/java/com/clinic/service/ExpiryService.java)只在成功更新待确认记录时回补号源。双实例重启测试中，8 笔占号有 7 笔到期。两个实例同时补扫，合计只释放 7 个号，另一笔仍待确认。
+
+[开启确认与复跑](代码/演示与验证.md#预约确认与超时释放) · [并发和迁移实测](资料/回归验证.md#预约确认与超时释放) · [确认接口](资料/接口文档.md#10-预约确认与超时释放)
+
 ## 停诊时如何处理刚挂上的最后一个号
 
 同一场排班有 31 个号，管理员预览时已有 30 笔预约。如果此时有人抢最后一个号，停诊时该取消多少笔？
@@ -41,7 +56,7 @@ cd clinic-appointment-showcase
 | 挂号在先 | 成功，随后被停诊取消 | 31 笔 | 31 | 31 封 |
 | 停诊在先 | HTTP 409 | 30 笔 | 31 | 30 封 |
 
-[停诊服务](代码/backend/clinic-server/src/main/java/com/clinic/service/SuspensionService.java)获得排班锁后重新检查开诊时间，按实际取消笔数回补号源。排班状态、取消记录、余号与通知事件在同一事务提交。停诊后的余号只用于核账，患者无法再预约该场。
+[停诊服务](代码/backend/clinic-server/src/main/java/com/clinic/service/SuspensionService.java)获得排班锁后重新检查开诊时间，先释放已到期的占号，再取消未到期的占号和已预约记录。两类操作都回补号源，只有停诊取消的预约会收到通知。排班状态、取消记录、余号与通知事件在同一事务提交。停诊后的余号只用于核账，患者无法再预约该场。
 
 [通知服务](代码/backend/clinic-server/src/main/java/com/clinic/service/NotificationService.java)逐条投递站内信。测试中有 1 封写入失败，另 2 封正常送达。管理员连续重试两次，分别重新投递 1 条、0 条，最终 3 笔预约各有 1 封信。这里的“送达”指已写入患者收件箱。
 
@@ -69,7 +84,7 @@ cd clinic-appointment-showcase
 
 ## 如何验证并发下的预约结果
 
-每个排班都应满足 **容量 − 余号 = 已预约数 + 已接诊数**。回归脚本发出 HTTP 请求后直接查询 MySQL，核对余号、预约条数和最终状态。
+每个排班都应满足 **容量 − 余号 = 待确认数 + 已预约数 + 已接诊数**。回归脚本发出 HTTP 请求后直接查询 MySQL，核对余号、预约条数和最终状态。
 
 | 场景 | 实现方式 | 本地 MySQL 回归结果 |
 | --- | --- | --- |
@@ -94,7 +109,7 @@ cd clinic-appointment-showcase
 | [患者端](代码/patient-mini) | uni-app、Vue 3，H5 与微信小程序共用就诊人、查号和预约页面 |
 | [员工工作台](代码/staff-web) | Vue 2、Element UI，管理员发布排班，医生管理候诊名单 |
 
-沿一次挂号阅读源码，从[患者页面的 `submitBooking`](代码/patient-mini/src/pages/patients/index.vue) 到[预约入口](代码/backend/clinic-server/src/main/java/com/clinic/controller/AppointmentController.java)，再看[事务与幂等处理](代码/backend/clinic-server/src/main/java/com/clinic/service/AppointmentService.java)、[扣号 SQL](代码/backend/clinic-server/src/main/java/com/clinic/mapper/ClinicSlotMapper.java) 和[预约表唯一约束](代码/backend/sql/03-appointment.sql)。
+沿一次挂号阅读源码，从[患者页面的 `submitBooking`](代码/patient-mini/src/pages/patients/index.vue) 到[预约入口](代码/backend/clinic-server/src/main/java/com/clinic/controller/AppointmentController.java)，再看[事务与幂等处理](代码/backend/clinic-server/src/main/java/com/clinic/service/AppointmentService.java)、[扣号 SQL](代码/backend/clinic-server/src/main/java/com/clinic/mapper/ClinicSlotMapper.java)、[预约表唯一约束](代码/backend/sql/03-appointment.sql)和[有效占号规则](代码/backend/sql/10-confirmation.sql)。
 
 [业务与数据](资料/业务与数据.md) · [验收用例](资料/验收用例.md) · [微信开发者工具与真机](代码/演示与验证.md#6-微信开发者工具和真机)
 

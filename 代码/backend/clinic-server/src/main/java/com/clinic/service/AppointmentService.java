@@ -7,6 +7,7 @@ import com.clinic.mapper.ClinicSlotMapper;
 import com.clinic.mapper.PatientMapper;
 import com.clinic.model.Appointment;
 import com.clinic.model.SlotPeriod;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -29,11 +30,14 @@ public class AppointmentService {
     private final ClinicSlotMapper slots;
     private final Clock clock;
     private final BookingAdmission admission;
+    private final boolean confirmationEnabled;
     private final TransactionTemplate bookingTransaction;
     private final TransactionTemplate statusTransaction;
 
     public AppointmentService(AppointmentMapper appointments, PatientMapper patients, ClinicSlotMapper slots,
-                              Clock clock, PlatformTransactionManager transactionManager, BookingAdmission admission) {
+                              Clock clock, PlatformTransactionManager transactionManager, BookingAdmission admission,
+                              @Value("${clinic.booking.confirmation-enabled}") boolean confirmationEnabled) {
+        this.confirmationEnabled = confirmationEnabled;
         this.appointments = appointments;
         this.patients = patients;
         this.slots = slots;
@@ -57,6 +61,26 @@ public class AppointmentService {
         return rows.stream().map(row -> row.asOf(now)).toList();
     }
 
+    public Appointment confirm(long ownerUserId, long id) {
+        if (id <= 0) throw new ApiException(HttpStatus.BAD_REQUEST, "预约 ID 须为正整数");
+        var owned = requireOwned(appointments.findByOwner(id, ownerUserId));
+        return statusTransaction.execute(tx -> {
+            if (slots.lockById(owned.slotId()) == null) {
+                throw new ApiException(HttpStatus.NOT_FOUND, "预约不存在");
+            }
+            var current = requireOwned(appointments.findByOwner(id, ownerUserId));
+            var now = clock.instant();
+            if ("BOOKED".equals(current.status())) return current.asOf(now);
+            if (current.awaitingConfirmation(now) && "OPEN".equals(slots.findById(current.slotId()).status())) {
+                appointments.confirm(id, LocalDateTime.ofInstant(now, SlotPeriod.HOSPITAL_ZONE));
+                // 条件更新即使未命中也要重读，已提交的确认可直接重放。
+                current = requireOwned(appointments.findByOwner(id, ownerUserId));
+                if ("BOOKED".equals(current.status())) return current.asOf(now);
+            }
+            throw new ApiException(HttpStatus.CONFLICT, "预约已超时或状态已变化，请刷新详情");
+        });
+    }
+
     public Appointment cancel(long ownerUserId, long id) {
         Appointment owned = requireOwned(appointments.findByOwner(id, ownerUserId));
         return statusTransaction.execute(transaction -> {
@@ -65,8 +89,11 @@ public class AppointmentService {
                 throw new ApiException(HttpStatus.NOT_FOUND, "预约不存在");
             }
             Appointment current = requireOwned(appointments.findByOwner(id, ownerUserId));
-            if (!"BOOKED".equals(current.status())) return cancelResult(current);
+            if (!"BOOKED".equals(current.status()) && !"PENDING".equals(current.status())) return cancelResult(current);
             var now = clock.instant();
+            if ("PENDING".equals(current.status()) && !current.awaitingConfirmation(now)) {
+                throw new ApiException(HttpStatus.CONFLICT, "已超过确认期限，无法取消");
+            }
             if (current.ended() || current.queue() != null || !now.isBefore(current.startsAt().toInstant())) {
                 throw new ApiException(HttpStatus.CONFLICT, "该时段已开始，无法取消预约");
             }
@@ -116,19 +143,23 @@ public class AppointmentService {
                 if (slots.lockById(slotId) == null) {
                     throw new ApiException(HttpStatus.NOT_FOUND, "排班不存在");
                 }
-                if (!"OPEN".equals(slots.findById(slotId).status())) {
+                var slot = slots.findById(slotId);
+                if (!"OPEN".equals(slot.status())) {
                     // 首次查键后可能已有同键请求提交，随后整场停诊。
                     Appointment committed = appointments.findByRequest(ownerUserId, requestId);
                     if (committed != null) return replay(committed, patientId, slotId);
                     throw new ApiException(HttpStatus.CONFLICT, "该排班已停诊，请重新选号");
                 }
-                appointments.insert(ownerUserId, patientId, slotId, requestId);
+                var instant = clock.instant();
+                LocalDateTime now = LocalDateTime.ofInstant(instant, SlotPeriod.HOSPITAL_ZONE);
+                appointments.insert(ownerUserId, patientId, slotId, requestId,
+                        confirmationEnabled ? "PENDING" : "BOOKED",
+                        confirmationEnabled ? deadline(now, slot.startsAt().toLocalDateTime()) : null);
                 // 扣号条件不满足时抛异常，让前面插入的预约随事务回滚。
-                LocalDateTime now = LocalDateTime.ofInstant(clock.instant(), SlotPeriod.HOSPITAL_ZONE);
                 if (slots.takeOne(slotId, now, SlotPeriod.AM.startTime(), SlotPeriod.PM.startTime()) != 1) {
                     throw new ApiException(HttpStatus.CONFLICT, "该排班已约满或已开始，请重新选择");
                 }
-                return appointments.findByRequest(ownerUserId, requestId);
+                return appointments.findByRequest(ownerUserId, requestId).asOf(instant);
             });
         } catch (DuplicateKeyException exception) {
             // 在事务回滚后查询。相同请求键已有记录时按幂等规则返回，否则属于同就诊人重复挂号。
@@ -136,6 +167,11 @@ public class AppointmentService {
             if (committed != null) return replay(committed, patientId, slotId);
             throw new ApiException(HttpStatus.CONFLICT, "该就诊人已有此排班的预约");
         }
+    }
+
+    static LocalDateTime deadline(LocalDateTime now, LocalDateTime startsAt) {
+        var limit = now.plusMinutes(15);
+        return limit.isBefore(startsAt) ? limit : startsAt;
     }
 
     private Appointment replay(Appointment appointment, long patientId, long slotId) {

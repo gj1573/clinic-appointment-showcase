@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import {
   requireSandbox, mysql, get, post, expect, snapshot, setClock, locked, waitForLocks, nextDate,
-  followingDay, staff, patient, fixture, db, patientPath, cancel, queue
+  followingDay, staff, patient, fixture, db, patientPath, cancel, queue, bookConfirmed
 } from './acceptance.mjs'
 
 // 只对独占的停诊测试库运行。I4、I5 临时创建触发器，需要 TRIGGER 权限。
@@ -44,7 +44,7 @@ async function prepare(n, capacity = n) {
   const orders = []
   for (let i = 0; i < n; i++) {
     const data = await payload(s, i)
-    orders.push({ data, row: expect(await book(data), 200) })
+    orders.push({ data, row: expect(await bookConfirmed(a, data), 200) })
   }
   const pre = await preview(s)
   assert.deepEqual([pre.canSuspend, pre.affected, pre.cancelled], [true, n, 0])
@@ -144,11 +144,13 @@ async function cancelFirst(first) {
 async function boundary() {
   const { s, input } = await prepare(0, 2)
   expect(await publish(input), 409)
-  assert.deepEqual(await slots(s), [s])
+  const [{ confirmationRequired, ...visible }] = await slots(s)
+  assert.equal(typeof confirmationRequired, 'boolean')
+  assert.deepEqual(visible, s)
   assert.deepEqual(await slots(s, followingDay(s.date)), [])
   expect(await publish({ ...input, capacity: 0 }), 400)
   expect(await publish(input, doctor.token), 403)
-  for (let i = 0; i < 2; i++) expect(await book(await payload(s, i)), 200)
+  for (let i = 0; i < 2; i++) expect(await bookConfirmed(a, await payload(s, i)), 200)
   assert.equal((await slots(s))[0].remaining, 0)
   for (const text of [' ', '　', '', 3, null, '字'.repeat(501)]) expect(await stop(s, text), 400)
   expect(await stop(s, reason, doctor.token), 403)

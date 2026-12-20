@@ -52,11 +52,12 @@
       <notification-list v-if="section === 'inbox'" :token="token" @expired="signOut" @open="showAppointments" />
       <template v-if="section === 'appointments'">
         <view v-if="bookingNotice" class="card success" role="status">{{ bookingNotice }}</view>
-        <appointment-list :key="appointmentId" :initial-id="appointmentId" :token="token"
+        <appointment-list :key="appointmentId" :initial-id="appointmentId" :token="token" :resume="resume"
+                          @pending-detail="rememberPending"
                           @expired="signOut" @reselect="showSlots()" @cancel-start="bookingNotice = ''" />
       </template>
       <view v-if="section === 'confirm'" class="card">
-        <view class="heading">确认挂号</view>
+        <view class="heading">{{ selectedSlot.confirmationRequired ? '核对占号信息' : '确认挂号' }}</view>
         <view class="summary">{{ selectedSlot.departmentName }} · {{ selectedSlot.doctorName }}</view>
         <view class="muted">
           {{ selectedSlot.date }} {{ selectedSlot.period === 'AM' ? '上午' : '下午' }}
@@ -76,10 +77,13 @@
                 :disabled="submitting" @change="choosePatient">
           <view class="picker-value">{{ patients[patientIndex]?.displayName || '请选择就诊人' }} ⌄</view>
         </picker>
+        <view v-if="selectedSlot.confirmationRequired" class="muted">
+          提交后请在 15 分钟内、开诊前确认预约。超时将释放号源。
+        </view>
         <view v-if="bookingError" class="error" role="alert">{{ bookingError }}</view>
         <button v-if="patients.length" class="primary" :loading="submitting"
                 :disabled="submitting || patientIndex < 0 || loading || !!listError" @tap="submitBooking">
-          {{ bookingError ? '重试挂号' : '确认挂号' }}
+          {{ bookingError ? '重试原请求' : selectedSlot.confirmationRequired ? '提交占号' : '确认挂号' }}
         </button>
         <button class="secondary small retry" :disabled="submitting" @tap="showSlots()">返回选号</button>
       </view>
@@ -106,7 +110,7 @@
               添加
             </button>
             <button v-if="addingForBooking" class="secondary small retry" :disabled="saving" @tap="backToConfirmation">
-              返回确认挂号
+              返回核对信息
             </button>
           </form>
         </view>
@@ -117,7 +121,7 @@
 
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { onLoad } from '@dcloudio/uni-app'
+import { onLoad, onShow } from '@dcloudio/uni-app'
 import { addPatient, bookAppointment, demoEnabled, listPatients, login } from '../../api'
 import { newRequestId } from '../../requestId'
 import AppointmentList from './AppointmentList.vue'
@@ -126,6 +130,7 @@ import SlotSearch from './SlotSearch.vue'
 
 // 患者端页面管理登录态与选号、确认、档案、预约的切换。列表的查询逻辑由子组件维护。
 const TOKEN_KEY = 'clinic-patient-token'
+const PENDING_KEY = 'clinic-pending-appointment'
 const token = ref('')
 const section = ref('slots')
 const patients = ref([])
@@ -143,6 +148,8 @@ const submitting = ref(false)
 const bookingError = ref('')
 const bookingNotice = ref('')
 const appointmentId = ref(0)
+const resume = ref(0)
+onShow(() => { resume.value++ })
 const slotNotice = ref('')
 // 同一排班和就诊人的未决提交共用一个请求键，换人或换排班会使用另一项。
 const pendingBookings = new Map()
@@ -151,7 +158,14 @@ let sessionVersion = 0
 
 onLoad(() => {
   token.value = uni.getStorageSync(TOKEN_KEY) || ''
+  const id = uni.getStorageSync(PENDING_KEY)
+  if (token.value && Number.isSafeInteger(id) && id > 0) showAppointments(id)
 })
+
+function rememberPending(id) {
+  if (id) uni.setStorageSync(PENDING_KEY, id)
+  else uni.removeStorageSync(PENDING_KEY)
+}
 
 watch(section, value => {
   if (value === 'confirm' || (value === 'patients' && !addingForBooking.value)) refresh()
@@ -160,6 +174,7 @@ watch(section, value => {
 function signOut(message = '') {
   sessionVersion++
   uni.removeStorageSync(TOKEN_KEY)
+  rememberPending(null)
   token.value = ''
   section.value = 'slots'
   patients.value = []
@@ -232,7 +247,8 @@ async function submitBooking() {
     const row = await bookAppointment(token.value, { requestId, patientId: chosenPatientId, slotId })
     if (requestSession !== sessionVersion) return
     pendingBookings.delete(key)
-    showAppointments(row.status === 'CANCELLED' ? row.id : 0)
+    if (row.status === 'PENDING') rememberPending(row.id)
+    showAppointments(row.status === 'BOOKED' ? 0 : row.id)
     bookingNotice.value = row.status === 'BOOKED' ? '挂号成功' : ''
     selectedSlot.value = null
   } catch (failure) {

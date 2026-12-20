@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import {
-  requireSandbox, mysql, get, post, expect, snapshot, setClock, locked, waitForLocks,
+  requireSandbox, mysql, get, post, expect, snapshot, setClock, locked, waitForLocks, bookConfirmed,
   nextDate, followingDay, staff, patient, fixture, db, patientPath, doctorPath, cancel, see, queue, report
 } from './acceptance.mjs'
 
@@ -27,7 +27,7 @@ function bookPayload(slot, patientId = patientA) {
 }
 
 async function book(slot, patientId) {
-  return expect(await post(patientPath, a, bookPayload(slot, patientId)), 200)
+  return expect(await bookConfirmed(a, bookPayload(slot, patientId)), 200)
 }
 
 const checkIn = id => post(`${patientPath}/${id}/check-in`, a)
@@ -53,7 +53,7 @@ const d1Date = nextDate()
 setClock(d1Date, '08:00:00')
 const d1 = await publish(d1Date)
 const original = bookPayload(d1)
-const booked = expect(await post(patientPath, a, original), 200)
+const booked = expect(await bookConfirmed(a, original), 200)
 const d1Before = snapshot(d1)
 assert.equal(d1Before.remaining, 0)
 const sequential = [await cancel(a, booked.id), await cancel(a, booked.id)]
@@ -64,7 +64,7 @@ for (const response of [...sequential, ...retries, replay]) terminal(response, b
 const refilled = report('D1 连续取消、并发重试、原请求键', d1, d1Before,
   [...sequential, ...retries, replay], [booked.id])
 assert.equal(refilled.remaining, 1)
-const rebooking = await post(patientPath, a, bookPayload(d1))
+const rebooking = await bookConfirmed(a, bookPayload(d1))
 const rebooked = expect(rebooking, 200)
 assert.notEqual(rebooked.id, booked.id)
 assert.equal(rebooked.status, 'BOOKED')
@@ -81,7 +81,7 @@ const d1RaceBefore = snapshot(d1Race)
 await locked('appointment', d1Old.id, async release => {
   const cancellations = [cancel(a, d1Old.id)]
   await waitForLocks('appointment', d1Old.id, 1)
-  const newBooking = post(patientPath, a, bookPayload(d1Race))
+  const newBooking = bookConfirmed(a, bookPayload(d1Race))
   cancellations.push(...Array.from({ length: 4 }, () => cancel(a, d1Old.id)))
   await waitForLocks('clinic_slot', d1Race.id, 5)
   await release()

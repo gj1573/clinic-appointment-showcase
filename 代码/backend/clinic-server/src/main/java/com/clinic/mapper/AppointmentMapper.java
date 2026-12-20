@@ -20,7 +20,7 @@ public interface AppointmentMapper {
             SELECT a.id, a.patient_id, p.display_name AS patient_name, a.slot_id,
                    doctor.name AS doctor_name, d.name AS department_name,
                    s.service_date, s.period, a.status, a.attendance, s.closed_at IS NOT NULL AS ended,
-                   q.queue_no, q.status AS queue_status, q.round_no, q.checked_in_at, a.cancelled_by, a.cancel_reason, a.cancelled_at
+                   q.queue_no, q.status AS queue_status, q.round_no, q.checked_in_at, a.cancelled_by, a.cancel_reason, a.cancelled_at, a.expires_at
             FROM appointment a
             LEFT JOIN visit_queue q ON q.appointment_id = a.id
             JOIN patient_profile p ON p.id = a.patient_id
@@ -30,11 +30,12 @@ public interface AppointmentMapper {
             """;
 
     @Insert("""
-            INSERT INTO appointment (owner_user_id, patient_id, slot_id, status, request_id)
-            VALUES (#{ownerUserId}, #{patientId}, #{slotId}, 'BOOKED', #{requestId})
+            INSERT INTO appointment (owner_user_id, patient_id, slot_id, status, request_id, expires_at)
+            VALUES (#{ownerUserId}, #{patientId}, #{slotId}, #{status}, #{requestId}, #{expiresAt})
             """)
     void insert(@Param("ownerUserId") long ownerUserId, @Param("patientId") long patientId,
-                @Param("slotId") long slotId, @Param("requestId") String requestId);
+                @Param("slotId") long slotId, @Param("requestId") String requestId,
+                @Param("status") String status, @Param("expiresAt") java.time.LocalDateTime expiresAt);
 
     // 按账号和请求键取回预约，和数据库的幂等唯一索引对应。
     @Select(APPOINTMENTS + " WHERE a.owner_user_id = #{ownerUserId} AND a.request_id = #{requestId}")
@@ -57,7 +58,8 @@ public interface AppointmentMapper {
             @Arg(column = "checked_in_at", javaType = java.time.LocalDateTime.class),
             @Arg(column = "cancelled_by", javaType = String.class),
             @Arg(column = "cancel_reason", javaType = String.class),
-            @Arg(column = "cancelled_at", javaType = java.time.LocalDateTime.class)
+            @Arg(column = "cancelled_at", javaType = java.time.LocalDateTime.class),
+            @Arg(column = "expires_at", javaType = java.time.LocalDateTime.class)
     })
     Appointment findByRequest(@Param("ownerUserId") long ownerUserId, @Param("requestId") String requestId);
 
@@ -71,7 +73,7 @@ public interface AppointmentMapper {
     Appointment findByOwner(@Param("id") long id, @Param("ownerUserId") long ownerUserId);
 
     // 医生归属来自预约对应的排班。
-    @Select(APPOINTMENTS + " WHERE a.id = #{id} AND s.doctor_id = #{doctorId}")
+    @Select(APPOINTMENTS + " WHERE a.id = #{id} AND s.doctor_id = #{doctorId} AND a.status NOT IN ('PENDING','EXPIRED')")
     @ResultMap("appointment")
     Appointment findByDoctor(@Param("id") long id, @Param("doctorId") long doctorId);
 
@@ -93,9 +95,15 @@ public interface AppointmentMapper {
 
     @Update("""
             UPDATE appointment SET status='CANCELLED', cancelled_by='PATIENT', cancelled_at=#{now}
-            WHERE id=#{id} AND status='BOOKED'
+            WHERE id=#{id} AND (status='BOOKED' OR (status='PENDING' AND expires_at > #{now}))
             """)
     int cancel(@Param("id") long id, @Param("now") java.time.LocalDateTime now);
+
+    @Update("""
+            UPDATE appointment SET status='BOOKED'
+            WHERE id=#{id} AND status='PENDING' AND expires_at > #{now}
+            """)
+    int confirm(@Param("id") long id, @Param("now") java.time.LocalDateTime now);
 
     // 只有已预约状态能进入终态，受影响行数用于判断本次是否完成转换。
     @Update("UPDATE appointment SET status = 'SEEN' WHERE id = #{id} AND status = 'BOOKED'")

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import {
   requireSandbox, mysql, get, post, expect, snapshot, setClock, locked, waitForLocks, nextDate,
-  staff, patient, fixture, db, patientPath, doctorPath, see, queue
+  staff, patient, fixture, db, patientPath, doctorPath, see, queue, bookConfirmed
 } from './acceptance.mjs'
 
 requireSandbox('06')
@@ -44,7 +44,7 @@ async function pair() {
   const slot = await publish(date, 'AM', 2)
   async function book(token, patientId) {
     const requestId = randomUUID()
-    const row = expect(await post(patientPath, token, { slotId: slot.id, patientId, requestId }), 200)
+    const row = expect(await bookConfirmed(token, { slotId: slot.id, patientId, requestId }), 200)
     assert.equal(mysql(`SELECT request_id FROM appointment WHERE id=${row.id} AND slot_id=${slot.id}`), requestId)
     return row.id
   }

@@ -6,6 +6,8 @@ import com.clinic.common.Result;
 import com.clinic.model.ClinicSlot;
 import com.clinic.model.Department;
 import com.clinic.service.ClinicSlotService;
+import com.fasterxml.jackson.annotation.JsonUnwrapped;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -20,8 +22,12 @@ import java.util.List;
 public class PatientSlotController {
     private final ClinicSlotService slots;
 
-    public PatientSlotController(ClinicSlotService slots) {
+    private final boolean confirmationRequired;
+
+    public PatientSlotController(ClinicSlotService slots,
+                                 @Value("${clinic.booking.confirmation-enabled}") boolean confirmationRequired) {
         this.slots = slots;
+        this.confirmationRequired = confirmationRequired;
     }
 
     @GetMapping("/departments")
@@ -29,9 +35,12 @@ public class PatientSlotController {
         return Result.success(slots.listDepartments());
     }
 
+    public record PatientSlot(@JsonUnwrapped ClinicSlot slot, boolean confirmationRequired) {}
+
     @GetMapping("/slots")
-    public Result<List<ClinicSlot>> list(@RequestParam("departmentId") long departmentId,
+    public Result<List<PatientSlot>> list(@RequestParam("departmentId") long departmentId,
                                       @RequestParam("date") String date) {
-        return Result.success(slots.listPatientSlots(departmentId, date));
+        return Result.success(slots.listPatientSlots(departmentId, date).stream()
+                .map(slot -> new PatientSlot(slot, confirmationRequired)).toList());
     }
 }

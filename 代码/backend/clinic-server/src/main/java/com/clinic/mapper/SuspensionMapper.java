@@ -8,15 +8,22 @@ import org.apache.ibatis.annotations.Update;
 import java.time.LocalDateTime;
 
 public interface SuspensionMapper {
-    record Audit(Long admin, String reason, LocalDateTime time, int booked, int cancelled) {}
+    record Audit(Long admin, String reason, LocalDateTime time, int booked, int unconfirmed, int cancelled) {}
 
     @Select("""
             SELECT s.suspended_by, s.suspend_reason, s.suspended_at,
               (SELECT COUNT(*) FROM appointment WHERE slot_id=s.id AND status='BOOKED'),
+              (SELECT COUNT(*) FROM appointment WHERE slot_id=s.id AND status='PENDING' AND expires_at > #{now}),
               (SELECT COUNT(*) FROM appointment WHERE slot_id=s.id AND status='CANCELLED' AND cancelled_by='ADMIN')
             FROM clinic_slot s WHERE s.id=#{slot}
             """)
-    Audit audit(long slot);
+    Audit audit(@Param("slot") long slot, @Param("now") LocalDateTime now);
+
+    @Update("""
+            UPDATE appointment SET status='EXPIRED'
+            WHERE slot_id=#{slot} AND status='PENDING' AND expires_at <= #{now} ORDER BY id
+            """)
+    int expire(@Param("slot") long slot, @Param("now") LocalDateTime now);
 
     @Update("""
             UPDATE clinic_slot SET status='SUSPENDED', suspended_by=#{admin},
@@ -29,7 +36,8 @@ public interface SuspensionMapper {
     @Update("""
             UPDATE appointment SET status='CANCELLED', cancelled_by='ADMIN',
                 cancel_reason=#{reason}, cancelled_at=#{now}
-            WHERE slot_id=#{slot} AND status='BOOKED' AND attendance IS NULL
+            WHERE slot_id=#{slot} AND attendance IS NULL
+              AND (status='BOOKED' OR (status='PENDING' AND expires_at > #{now}))
               AND NOT EXISTS (SELECT 1 FROM visit_queue q WHERE q.appointment_id=appointment.id)
             ORDER BY id
             """)

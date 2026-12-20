@@ -22,7 +22,8 @@
       </template>
       <p v-else-if="!summary.canSuspend">本场已开始或已收诊，无法整场停诊。</p>
       <template v-else>
-        <p>预计影响 {{ summary.affected }} 人。提交时将取消本场所有有效预约，包括预览后新增的预约。</p>
+        <p>预计影响 {{ summary.affected }} 人，其中 {{ summary.unconfirmed }} 人待确认。</p>
+        <p>提交时将取消并通知本场已预约和仍在确认期内的患者，包括预览后新增的预约。超时占号只释放，不发送停诊通知。</p>
         <label>停诊原因（将发送给患者）
           <textarea v-model="reason" rows="3" maxlength="500" :disabled="confirming" />
         </label>
@@ -30,7 +31,7 @@
           整场停诊
         </el-button>
         <div v-else>
-          <p role="alert" class="error">确认取消 {{ slot.doctorName }} 本场全部预约并通知患者？停诊后无法重新放号。</p>
+          <p role="alert" class="error">确认取消 {{ slot.doctorName }} 本场有效预约并通知患者？停诊后无法重新放号。</p>
           <el-button @click="confirming = false">返回修改</el-button>
           <el-button type="danger" @click="run('suspend')">确认停诊</el-button>
         </div>

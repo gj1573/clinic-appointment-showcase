@@ -18,6 +18,21 @@
         </view>
         <view class="muted">就诊人 {{ appointment.patientName }}</view>
         <view class="muted">预约号 {{ appointment.id }}</view>
+        <view v-if="appointment.status === 'PENDING'" class="ticket">
+          <view>确认截止（医院时间）</view>
+          <view>{{ appointment.expiresAt.slice(0, 19).replace('T', ' ') }}</view>
+          <template v-if="appointment.timeLeft > 0">
+            <view class="muted">已占号，请在截止前确认。剩余 {{ appointment.timeLeft }} 秒</view>
+            <button class="primary" :disabled="busyId !== null" :loading="busyId === appointment.id"
+                    @tap="submitConfirmation(appointment.id)">确认预约</button>
+            <button class="secondary" :disabled="busyId !== null" @tap="confirmCancel(appointment)">取消占号</button>
+          </template>
+          <view v-else class="muted">确认时间已到，正在核对释放结果…</view>
+        </view>
+        <view v-if="appointment.status === 'EXPIRED'" class="suspension">
+          超时未确认，号源已释放。
+          <button class="primary" @tap="emit('reselect')">重新选号</button>
+        </view>
         <view v-if="appointment.cancelledBy === 'ADMIN'" class="suspension">
           <view>停诊原因：{{ appointment.cancelReason }}</view>
           <view v-if="appointment.cancelledAt" class="muted">取消时间 {{ appointment.cancelledAt.slice(0, 19).replace('T', ' ') }}</view>
@@ -65,13 +80,13 @@
 </template>
 
 <script setup>
-import { onMounted, onUnmounted, ref } from 'vue'
-import { appointmentDetail, cancelAppointment, checkIn, listAppointments, requeue } from '../../api'
+import { onMounted, onUnmounted, ref, watch } from 'vue'
+import { appointmentDetail, cancelAppointment, checkIn, confirmAppointment, listAppointments, requeue } from '../../api'
 import { newRequestId } from '../../requestId'
 
 // 查询当前账号的预约、展示业务状态，并发起取消。
-const props = defineProps({ token: { type: String, required: true }, initialId: Number })
-const emit = defineEmits(['expired', 'cancel-start', 'reselect'])
+const props = defineProps({ token: { type: String, required: true }, initialId: Number, resume: Number })
+const emit = defineEmits(['expired', 'cancel-start', 'reselect', 'pending-detail'])
 const appointments = ref([])
 const loading = ref(true)
 const error = ref('')
@@ -81,7 +96,7 @@ const busyId = ref(null)
 const detailId = ref(props.initialId || null)
 const statusLabel = {
   NO_SHOW: '未到诊', REVIEW_REQUIRED: '待核对', REVIEWED: '已核对',
-  BOOKED: '已预约', CANCELLED: '已取消', SEEN: '已接诊',
+  PENDING: '待确认', EXPIRED: '已过期', BOOKED: '已预约', CANCELLED: '已取消', SEEN: '已接诊',
   WAITING: '等待叫号', CALLED: '已叫号', MISSED: '已过号', IN_SERVICE: '接诊中', COMPLETED: '已完成就诊'
 }
 const attendanceHints = {
@@ -104,8 +119,31 @@ let version = 0
 // 组件卸载后忽略尚未返回的查询和取消回调。
 let active = true
 
+let timer
 onMounted(refresh)
-onUnmounted(() => { active = false })
+watch(() => props.resume, () => {
+  if (busyId.value === null) refresh()
+})
+onUnmounted(() => { active = false; clearInterval(timer) })
+
+// 设备只负责显示剩余时间。到点重查同一预约，不在本地修改状态或发起新占号。
+function display(result) {
+  const received = Date.now()
+  if (detailId.value) emit('pending-detail', result[0]?.status === 'PENDING' ? detailId.value : null)
+  appointments.value = result.map(row => {
+    if (row.status !== 'PENDING') return row
+    const duration = Date.parse(row.expiresAt) - Date.parse(row.serverNow)
+    return { ...row, deadline: received + duration, timeLeft: Math.max(0, Math.ceil(duration / 1000)) }
+  })
+  const pending = appointments.value.filter(row => row.status === 'PENDING')
+  if (!pending.length) return
+  timer = setInterval(() => {
+    const now = Date.now()
+    for (const row of pending) row.timeLeft = Math.max(0, Math.ceil((row.deadline - now) / 1000))
+    if (busyId.value === null && pending.some(row =>
+      now >= (row.deadline > received ? row.deadline : received + 3000))) refresh()
+  }, 1000)
+}
 
 function open(id) {
   if (busyId.value !== null) return
@@ -115,6 +153,7 @@ function open(id) {
 }
 
 async function refresh() {
+  clearInterval(timer)
   const request = ++version
   loading.value = true
   error.value = ''
@@ -122,7 +161,7 @@ async function refresh() {
     const result = detailId.value
       ? [await appointmentDetail(props.token, detailId.value)].filter(Boolean)
       : await listAppointments(props.token)
-    if (active && request === version) appointments.value = result
+    if (active && request === version) display(result)
   } catch (failure) {
     if (!active || request !== version) return
     if (failure.status === 401) emit('expired', failure.message)
@@ -163,13 +202,39 @@ async function submitArrival({ id, queue }) {
   }
 }
 
+async function submitConfirmation(id) {
+  if (busyId.value !== null || loading.value) return
+  busyId.value = id
+  notice.value = actionError.value = ''
+  try {
+    await confirmAppointment(props.token, id)
+  } catch (failure) {
+    if (!active) return
+    if (failure.status === 401) {
+      busyId.value = null
+      emit('expired', failure.message)
+      return
+    }
+    actionError.value = failure.message
+  } finally {
+    if (active && busyId.value === id) {
+      await refresh()
+      if (!error.value && appointments.value.some(row => row.id === id && row.status === 'BOOKED')) {
+        actionError.value = ''
+        notice.value = '预约已确认'
+      }
+      busyId.value = null
+    }
+  }
+}
+
 // 用 busyId 阻止重复打开确认框或重复提交。
 function confirmCancel(appointment) {
   if (busyId.value !== null || loading.value) return
   busyId.value = appointment.id
   const period = appointment.period === 'AM' ? '上午' : '下午'
   uni.showModal({
-    title: '取消预约',
+    title: appointment.status === 'PENDING' ? '取消占号' : '取消预约',
     content: `${appointment.patientName} · ${appointment.doctorName}\n${appointment.date} ${period} ${appointment.startsAt.slice(11, 16)}`,
     confirmText: '确认取消',
     cancelText: '保留预约',

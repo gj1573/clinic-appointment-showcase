@@ -41,6 +41,13 @@ public class AppointmentController {
         return Result.success(appointments.list(identity.id()));
     }
 
+    @PostMapping("/{id}/confirm")
+    public Result<Appointment> confirm(@RequestAttribute(AuthInterceptor.CURRENT_IDENTITY) Identity identity,
+                                       @PathVariable("id") long id, @RequestBody(required = false) JsonNode body) {
+        if (body != null) throw new ApiException(HttpStatus.BAD_REQUEST, "确认预约无需请求体");
+        return Result.success(appointments.confirm(identity.id(), id));
+    }
+
     @PostMapping("/{id}/cancel")
     public Result<Appointment> cancel(@RequestAttribute(AuthInterceptor.CURRENT_IDENTITY) Identity identity,
                                       @PathVariable("id") long id) {
