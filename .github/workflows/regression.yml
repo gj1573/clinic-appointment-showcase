@@ -1,0 +1,66 @@
+name: Clinic regression
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  clinic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      npm_config_registry: https://registry.npmjs.org
+      npm_config_replace_registry_host: always
+    defaults:
+      run:
+        working-directory: 代码/backend
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: |
+            代码/patient-mini/package-lock.json
+            代码/staff-web/package-lock.json
+      - name: Prepare local test binaries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y mysql-server mysql-client redis-server fonts-noto-cjk
+          npm install --no-save --no-package-lock --prefix .local/ui playwright@1.56.1
+          .local/ui/node_modules/.bin/playwright install --with-deps chromium
+          echo "NODE_PATH=$PWD/.local/ui/node_modules" >> "$GITHUB_ENV"
+          docker compose version
+      - name: JUnit, JAR, staff, H5 and WeChat
+        shell: pwsh
+        run: ./scripts/build-ch11.ps1 -Install
+      - name: K1 empty volume and first release upgrade
+        run: node scripts/compose-ch11.mjs
+      - name: K3 API and MySQL regression, K4 Redis comparison
+        run: node scripts/run-ch11.mjs
+      - name: K2 and E1–E2 browser recovery
+        run: node scripts/run-ch11.mjs --web
+      - name: Retain regression evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: clinic-results-${{ github.run_id }}-${{ github.run_attempt }}
+          include-hidden-files: true
+          retention-days: 7
+          path: |
+            代码/backend/.local/evidence/run-*/*.jsonl
+            代码/backend/.local/evidence/run-*/*.tsv
+            代码/backend/.local/evidence/run-*/*.txt
+            代码/backend/.local/evidence/run-*/*.png
+            代码/backend/.local/clinic11-*/K1.txt
+            代码/backend/clinic-server/target/surefire-reports/*.txt

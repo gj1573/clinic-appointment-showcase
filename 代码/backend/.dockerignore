@@ -1,0 +1,4 @@
+**
+!clinic-server/
+!clinic-server/target/
+!clinic-server/target/clinic-server-1.0.0-SNAPSHOT.jar

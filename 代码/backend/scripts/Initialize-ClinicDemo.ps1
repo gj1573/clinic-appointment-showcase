@@ -1,7 +1,7 @@
-﻿# 仅初始化 clinic_ch04_ 至 clinic_ch10_ 前缀的隔离演示库。
+﻿# 仅初始化 clinic_ch04_ 至 clinic_ch11_ 前缀的隔离演示库。
 [CmdletBinding()]
 param(
-    [ValidatePattern('^clinic_ch(0[4-9]|10)_[a-zA-Z0-9_]+$')]
+    [ValidatePattern('^clinic_ch(0[4-9]|1[01])_[a-zA-Z0-9_]+$')]
     [ValidateLength(1, 64)]
     [string]$Database = 'clinic_ch05_demo',
     [ValidateRange(1, 65535)]

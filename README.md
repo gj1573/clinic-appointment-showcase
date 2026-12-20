@@ -6,26 +6,43 @@
 
 <p align="center">
   <a href="https://github.com/gj1573/clinic-appointment-showcase/actions/workflows/ci.yml"><img src="https://github.com/gj1573/clinic-appointment-showcase/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://github.com/gj1573/clinic-appointment-showcase/actions/workflows/regression.yml"><img src="https://github.com/gj1573/clinic-appointment-showcase/actions/workflows/regression.yml/badge.svg?branch=main" alt="Clinic regression"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-08695e" alt="MIT License"></a>
 </p>
 
 管理员发布排班，患者为自己或家人挂号，到院后签到。医生按队列叫号、接诊并完成就诊。过号患者可以保留原候诊号，重新排到队尾。收诊后，医生可以核对已到院但未接诊的预约。若开诊前整场停诊，患者会收到站内信，可查看原因并重新选号。
 
-[本地运行](代码/运行说明.md) · [完整演示](代码/演示与验证.md) · [接口文档](资料/接口文档.md) · [回归记录](资料/回归验证.md) · [参与贡献](CONTRIBUTING.md)
+[Docker Compose 启动](代码/运行说明.md#用-compose-启动独立演示环境) · [本机启动](代码/运行说明.md#本机-mysql-与-idea-方式) · [三分钟演示](代码/演示与验证.md#三分钟演示提纲) · [接口文档](资料/接口文档.md) · [回归记录](资料/回归验证.md) · [参与贡献](CONTRIBUTING.md)
+
+## 服务重启后，谁排在前面
+
+小禾过号后重新排队，仍持 1 号，进入第 2 轮。重启后端后，医生工作台的到院队列仍先显示 2 号小雨，再显示 1 号小禾。上方预约名单按预约记录排列，下方到院队列决定叫号顺序。
+
+<p align="center">
+  <img src="资料/截图/doctor-queue.png" width="72%" alt="服务重启后医生工作台的到院队列，2 号在 1 号之前">
+  <img src="资料/截图/patient-requeue.png" width="24%" alt="患者 H5 显示保留的 1 号和第 2 轮">
+</p>
+
+以上为虚构账号的浏览器实测。[查看同一批预约的回归结果](资料/回归验证.md#整套回归与交付) · [查看停诊后重新选号页面](资料/截图/patient-suspension.png)
 
 ## 在浏览器里挂一个号
 
-准备 JDK 17、Maven 3.9、MySQL 8.0、Node.js 20+ 和 npm。首次演示只需要本机浏览器，无需 Redis 或微信账号。请使用虚构数据，演示登录仅限隔离环境。
+先克隆仓库，选择一种启动方式。两种方式都支持浏览器演示，请只使用虚构数据，并将演示登录限制在本机。
 
 ```sh
 git clone https://github.com/gj1573/clinic-appointment-showcase.git
 cd clinic-appointment-showcase
 ```
 
-按[运行说明](代码/运行说明.md)建库、配置口令并启动后端和两个前端。后端默认监听 `127.0.0.1:8091`。打开两个浏览器标签页，试一次只剩 1 个号的排班。
+| 启动方式 | 依赖与默认行为 | 浏览器入口 |
+| --- | --- | --- |
+| [Docker Compose](代码/运行说明.md#用-compose-启动独立演示环境) | JDK 17、Maven 3.9、Node.js 24.2+、Docker。容器运行 MySQL、Redis 和后端，两个前端在宿主机启动。生成的演示配置开启限时确认 | [工作台](http://localhost:15611) · [患者 H5](http://localhost:15612) |
+| [本机 MySQL](代码/运行说明.md#本机-mysql-与-idea-方式) | JDK 17、Maven 3.9、Node.js 20+、MySQL 8.0。默认直接挂号，无需 Redis | [工作台](http://localhost:5173) · [患者 H5](http://localhost:5174) |
 
-1. 以**管理员**身份在[工作台](http://localhost:5173)用 `admin` 登录，给林医生发布明天上午的排班。容量设为 1，确认余号为 1。
-2. 打开[患者 H5](http://localhost:5174)，选择**患者 A**，查内科明天的号，添加虚构就诊人并挂号。「我的预约」应显示「已预约」，排班显示「已约满」。
+按所选方式启动后，打开该行的两个浏览器入口。试一次只剩 1 个号的排班。
+
+1. 以**管理员**身份在工作台用 `admin` 登录，给林医生发布明天上午的排班。容量设为 1，确认余号为 1。
+2. 打开患者 H5，选择**患者 A**，查内科明天的号，添加虚构就诊人并挂号。开启限时确认时，点「提交占号」后还需在截止前点「确认预约」。「我的预约」应显示「已预约」，排班显示「已约满」。
 3. 在工作台退出管理员账号，用**医生**账号 `doctor-a` 登录，查询明天的名单，核对预约号是否与患者端一致。
 
 开诊前取消，余号会回到 1。开诊后患者在预约详情签到，医生刷新到院队列，依次点击「叫下一位」「开始接诊」「完成就诊」。想立即演示这一流程，可以在[隔离库中推进测试时钟](代码/演示与验证.md#4-三个角色走通同一笔预约)。医院时区为 `Asia/Shanghai`，上午场 09:00–12:00，下午场 14:00–17:00。
@@ -62,12 +79,6 @@ cd clinic-appointment-showcase
 
 [停诊实测](资料/回归验证.md#停诊与通知) · [复现失败与重启补发](代码/演示与验证.md#停诊与通知) · [停诊与通知接口](资料/接口文档.md#09-停诊与通知)
 
-## 过号后，为什么 2 号先于 1 号就诊
-
-小禾先签到拿到 1 号，小雨拿到 2 号。小禾错过叫号后，医生点「标记过号」，小禾在预约详情点「重新排队」。小禾仍是 1 号，排队序号从 1 变为 3。医生下一位叫到小雨。两笔预约仍占用原来的号源。
-
-[候诊服务](代码/backend/clinic-server/src/main/java/com/clinic/service/VisitService.java)在 MySQL 中保存候诊号、排队序号和轮次。重排后重启服务，队首仍为小雨。叫到小雨后再次重启，重复叫下一位返回 HTTP 409，当前患者仍是小雨。[复现过号与恢复](代码/演示与验证.md#过号重排与恢复)
-
 ## 收诊时，过号患者算未到诊吗
 
 过号患者已经签到，收诊后进入医生的待核对名单。一次本地测试中，服务在 16:59:59 停止，17:00 重启。系统补扫同一场的三笔预约，结果如下。
@@ -99,7 +110,11 @@ cd clinic-appointment-showcase
 
 [过号与恢复实测](资料/回归验证.md#过号重排与恢复) · [签到与叫号验证](资料/回归验证.md#签到与叫号) · [挂号脚本](代码/backend/scripts/verify-ch03.mjs) · [取消与接诊脚本](代码/backend/scripts/verify-ch04.mjs) · [本地复跑步骤](代码/演示与验证.md#5-复跑关键回归) · [数据库核对 SQL](资料/回归验证.md#复现)
 
-热门排班可选用 [Redis 限制并发](代码/backend/clinic-server/src/main/java/com/clinic/service/BookingAdmission.java)。超出上限时返回可重试的 HTTP 503，Redis 故障时回退到 MySQL。该功能默认关闭。[查看锁等待和响应时间对照](资料/回归验证.md#redis-热门排班对照)
+热门排班可选用 [Redis 限制并发](代码/backend/clinic-server/src/main/java/com/clinic/service/BookingAdmission.java)。超出上限时返回可重试的 HTTP 503，Redis 故障时回退到 MySQL。该功能默认关闭。[查看锁等待和响应时间对照](资料/回归验证.md#redis-准入与锁等待)
+
+## 如何复跑交付检查
+
+[整套回归](代码/演示与验证.md#整套回归)覆盖空卷初始化、旧库迁移、保留卷重启、接口并发和浏览器恢复。2026-12-20 本机在 12 个隔离库核对 88 场排班，[六项数据库检查](代码/backend/scripts/check-ch11.sql)的异常计数均为 0。容器卷另行验证。微信小程序默认版与演示版均已构建，模拟器、真实微信登录与真机交互未验。
 
 ## 源码导航
 

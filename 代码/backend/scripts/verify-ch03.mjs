@@ -2,16 +2,22 @@ import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { createServer, request } from 'node:http'
+import { recordHttp } from './trace-ch11.mjs'
 import { once } from 'node:events'
 import { createInterface } from 'node:readline'
 import { setTimeout as delay } from 'node:timers/promises'
 
 // 默认验证挂号正确性。设置第二个 API 地址后，用相同数据库比较 Redis 准入前后。
-const api = new URL(process.env.CLINIC_TEST_API || 'http://127.0.0.1:8091')
-const db = process.env.CLINIC_TEST_DB_NAME || 'clinic_appointment'
+const api = new URL(process.env.CLINIC_TEST_API)
+const db = process.env.CLINIC_TEST_DB_NAME
 const adminPassword = process.env.CLINIC_TEST_ADMIN_PASSWORD
 assert.ok(adminPassword, '请设置 CLINIC_TEST_ADMIN_PASSWORD')
-assert.match(db, /^[a-zA-Z0-9_]+$/)
+assert.match(db, /^clinic_ch\d{2}_[a-zA-Z0-9_]+$/)
+assert.equal(process.env.CLINIC_TEST_DB_HOST || '127.0.0.1', '127.0.0.1')
+for (const endpoint of [api.href, process.env.CLINIC_TEST_REDIS_API].filter(Boolean)) {
+  assert.match(endpoint, /^http:\/\/127\.0\.0\.1:\d+\/?$/)
+  assert.notEqual(new URL(endpoint).port, '8091')
+}
 
 const mysqlArgs = [
   '-h', process.env.CLINIC_TEST_DB_HOST || '127.0.0.1',
@@ -47,7 +53,9 @@ function httpCall(origin, path, token, body) {
       response.on('error', reject)
       response.on('end', () => {
         try {
-          resolve({ status: response.statusCode, retryAfter: response.headers['retry-after'], ...JSON.parse(payload) })
+          const result = JSON.parse(payload)
+          recordHttp(body === undefined ? 'GET' : 'POST', path, response.statusCode, result)
+          resolve({ status: response.statusCode, retryAfter: response.headers['retry-after'], ...result })
         } catch (error) {
           reject(new Error('接口返回非 JSON，HTTP ' + response.statusCode, { cause: error }))
         }
@@ -278,7 +286,11 @@ async function compareAdmission(otherEndpoint) {
       assert.deepEqual(snapshot(slot.id), { capacity: 1, remaining: 0, rows: 2, activeRows: 1 })
     }
     console.log(JSON.stringify({
-      name, peakWaiting,
+      name, slotId: slot.id, otherSlotId: coldSlot.id, peakWaiting,
+      p95Ms: Object.fromEntries([200, 409, 503].map(status => {
+        const samples = responses.filter(response => response.status === status)
+        return [status, samples.length ? p95(samples) : null]
+      })),
       responsesBeforeUnlock,
       batchP95Ms: p95(responses),
       acceptedMs: Math.round(responses.find(response => response.status === 200).elapsed),

@@ -65,7 +65,7 @@
             <tr v-for="slot in slots" :key="slot.id">
               <td>{{ slot.doctorName }}</td>
               <td>{{ slot.departmentName }}</td>
-              <td>{{ slot.startsAt.slice(11, 16) }}–{{ slot.endsAt.slice(11, 16) }}</td>
+              <td>{{ slot.startsAt.slice(11, 16) }}–{{ slot.endsAt.slice(11, 16) }} · 排班 {{ slot.id }}</td>
               <td>{{ slot.capacity }}</td>
               <td>{{ slot.remaining }}</td>
               <td>

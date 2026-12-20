@@ -1,0 +1,71 @@
+name: clinic-ch11
+services:
+  mysql:
+    image: mysql:8.0.44
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?}
+      MYSQL_ROOT_HOST: localhost
+      MYSQL_DATABASE: clinic_ch11_demo
+      MYSQL_USER: migrate
+      MYSQL_PASSWORD: ${MIGRATION_PASSWORD:?}
+      APP_PASSWORD: ${APP_PASSWORD:?}
+    volumes:
+      - data:/var/lib/mysql
+      - ./scripts/grant-ch11.sh:/docker-entrypoint-initdb.d/11-grant.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=$$MYSQL_PASSWORD mysql -h127.0.0.1 -umigrate clinic_ch11_demo -e 'SELECT 1'"]
+      interval: 3s
+      timeout: 4s
+      retries: 40
+  redis:
+    image: redis:7.4-alpine
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  migrate:
+    image: mysql:8.0.44
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      MYSQL_PWD: ${MIGRATION_PASSWORD:?}
+    volumes:
+      - ./sql:/sql:ro
+    entrypoint: ["/bin/bash","-euc"]
+    command:
+      - |
+        set -o pipefail
+        for file in /sql/{01,02,03,06,07,08,09,10}-*.sql; do
+          echo "migration $$file"
+          sed 's/clinic_appointment/clinic_ch11_demo/g' "$$file" | mysql -hmysql -umigrate --default-character-set=utf8mb4 clinic_ch11_demo
+        done
+  api:
+    build: .
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${HTTP_PORT:-18610}:8091"
+    environment:
+      CLINIC_BIND_ADDRESS: 0.0.0.0
+      CLINIC_DB_URL: jdbc:mysql://mysql:3306/clinic_ch11_demo?connectionTimeZone=Asia%2FShanghai
+      CLINIC_DB_USER: clinic_app
+      CLINIC_DB_PASSWORD: ${APP_PASSWORD:?}
+      CLINIC_REDIS_HOST: redis
+      CLINIC_BOOKING_REDIS_LIMIT: 4
+      CLINIC_JWT_SECRET: ${JWT_SECRET:?}
+      CLINIC_STAFF_ORIGIN: ${STAFF_ORIGIN:-http://localhost:15611}
+      CLINIC_DEMO_ENABLED: ${DEMO_ENABLED:-false}
+      CLINIC_DEMO_PASSWORD: ${DEMO_PASSWORD:?}
+      CLINIC_CONFIRMATION_ENABLED: ${CONFIRMATION_ENABLED:-true}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:8091/ready"]
+      interval: 3s
+      timeout: 4s
+      retries: 40
+volumes:
+  data:

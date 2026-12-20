@@ -17,7 +17,7 @@
           {{ appointment.startsAt.slice(11, 16) }}–{{ appointment.endsAt.slice(11, 16) }}
         </view>
         <view class="muted">就诊人 {{ appointment.patientName }}</view>
-        <view class="muted">预约号 {{ appointment.id }}</view>
+        <view class="muted">预约号 {{ appointment.id }} · 排班 {{ appointment.slotId }}</view>
         <view v-if="appointment.status === 'PENDING'" class="ticket">
           <view>确认截止（医院时间）</view>
           <view>{{ appointment.expiresAt.slice(0, 19).replace('T', ' ') }}</view>

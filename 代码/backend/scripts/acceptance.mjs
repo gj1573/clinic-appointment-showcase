@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { renameSync, writeFileSync } from 'node:fs'
 import { request } from 'node:http'
+import { recordHttp } from './trace-ch11.mjs'
 import { createInterface } from 'node:readline'
 import { setTimeout as delay } from 'node:timers/promises'
 
@@ -50,7 +51,9 @@ function call(method, path, token, body) {
       response.on('error', reject)
       response.on('end', () => {
         try {
-          resolve({ http: response.statusCode, ...JSON.parse(payload) })
+          const result = JSON.parse(payload)
+          recordHttp(method, path, response.statusCode, result)
+          resolve({ http: response.statusCode, ...result })
         } catch (error) {
           reject(new Error('非 JSON 响应，HTTP ' + response.statusCode, { cause: error }))
         }

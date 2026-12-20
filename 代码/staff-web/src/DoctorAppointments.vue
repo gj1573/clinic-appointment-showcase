@@ -25,7 +25,7 @@
         <tbody>
           <tr v-for="appointment in appointments" :key="appointment.id">
             <td>{{ appointment.id }}</td>
-            <td>{{ appointment.period === 'AM' ? '上午' : '下午' }} {{ range(appointment) }}</td>
+            <td>{{ appointment.period === 'AM' ? '上午' : '下午' }} {{ range(appointment) }} · 排班 {{ appointment.slotId }}</td>
             <td>{{ appointment.patientName }}</td>
             <td>{{ status(appointment) }}</td>
             <td>{{ appointment.queue ? appointment.queue.number : '—' }}</td>
