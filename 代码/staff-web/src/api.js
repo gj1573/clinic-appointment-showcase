@@ -50,6 +50,14 @@ export function suspendSlot(token, id, reason) {
   return request(`/api/admin/slots/${id}/suspend`, { method: 'POST', token, body: { reason } })
 }
 
+export function listReminders(token, id) {
+  return request(`/api/admin/slots/${id}/reminders`, { token })
+}
+
+export function retryReminder(token, id, eventId) {
+  return request(`/api/admin/slots/${id}/reminders/retry?eventId=${eventId}`, { method: 'POST', token })
+}
+
 export function retryNotifications(token, id) {
   return request(`/api/admin/slots/${id}/suspension/retry`, { method: 'POST', token })
 }

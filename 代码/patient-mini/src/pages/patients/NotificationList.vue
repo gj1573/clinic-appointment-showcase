@@ -6,10 +6,12 @@
     <view v-else-if="!letters.length" class="muted">暂无站内信。</view>
     <template v-else>
       <view v-for="letter in letters" :key="letter.id" class="letter">
-        <view class="subject">停诊通知 · 预约号 {{ letter.appointmentId }}</view>
+        <view class="subject" :class="{ reminder: letter.event === 'VISIT_REMINDER' }">
+          {{ letter.event === 'VISIT_REMINDER' ? '就诊提醒' : '停诊通知' }} · 预约号 {{ letter.appointmentId }}
+        </view>
         <view class="muted">{{ letter.sentAt.slice(0, 19).replace('T', ' ') }}</view>
         <view class="body">{{ letter.content }}</view>
-        <button @tap="emit('open', letter.appointmentId)">查看原预约</button>
+        <button @tap="emit('open', letter.appointmentId)">{{ letter.event === 'VISIT_REMINDER' ? '查看预约详情' : '查看原预约' }}</button>
       </view>
     </template>
     <button class="refresh" :disabled="loading" @tap="refresh">{{ error ? '重新加载' : '刷新站内信' }}</button>
@@ -52,6 +54,7 @@ async function refresh() {
 .letter { padding: 16rpx 0 24rpx; }
 .letter + .letter { border-top: 1px solid #dce8e2; }
 .subject { color: #834519; font-weight: 700; }
+.reminder { color: #0e6a59; }
 .body { margin-top: 16rpx; white-space: pre-wrap; overflow-wrap: anywhere; }
 .muted { color: #526962; font-size: 26rpx; margin-top: 8rpx; }
 .error { color: #a32626; }

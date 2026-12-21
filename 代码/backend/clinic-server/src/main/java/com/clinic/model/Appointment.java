@@ -12,7 +12,7 @@ public record Appointment(long id, long patientId, String patientName, long slot
                           String doctorName, String departmentName, LocalDate date,
                           SlotPeriod period, String status, String attendance, boolean ended, Ticket queue,
                           String cancelledBy, String cancelReason, OffsetDateTime cancelledAt,
-                          OffsetDateTime expiresAt, OffsetDateTime serverNow) {
+                          OffsetDateTime expiresAt, OffsetDateTime serverNow, boolean canCheckIn) {
     public record Ticket(int number, String status, int round, OffsetDateTime checkedInAt,
                          @com.fasterxml.jackson.annotation.JsonIgnore long sortSeq) {}
 
@@ -25,7 +25,7 @@ public record Appointment(long id, long patientId, String patientName, long slot
                 number == null ? null : new Ticket(number, queueStatus, round,
                         checkedInAt.atZone(SlotPeriod.HOSPITAL_ZONE).toOffsetDateTime(), sortSeq), cancelledBy, cancelReason,
                 cancelledAt == null ? null : cancelledAt.atZone(SlotPeriod.HOSPITAL_ZONE).toOffsetDateTime(),
-                expiresAt == null ? null : expiresAt.atZone(SlotPeriod.HOSPITAL_ZONE).toOffsetDateTime(), null);
+                expiresAt == null ? null : expiresAt.atZone(SlotPeriod.HOSPITAL_ZONE).toOffsetDateTime(), null, false);
     }
 
     @JsonProperty
@@ -48,9 +48,10 @@ public record Appointment(long id, long patientId, String patientName, long slot
     public Appointment asOf(java.time.Instant now) {
         boolean pending = "PENDING".equals(status);
         boolean closed = ended || !now.isBefore(endsAt().toInstant());
-        if (!pending && closed == ended) return this;
+        boolean checkIn = "BOOKED".equals(status) && queue == null && !closed && !now.isBefore(startsAt().toInstant());
+        if (!pending && closed == ended && checkIn == canCheckIn) return this;
         return new Appointment(id, patientId, patientName, slotId, doctorName, departmentName,
                 date, period, status, attendance, closed, queue, cancelledBy, cancelReason, cancelledAt,
-                expiresAt, pending ? now.atZone(SlotPeriod.HOSPITAL_ZONE).toOffsetDateTime() : null);
+                expiresAt, pending ? now.atZone(SlotPeriod.HOSPITAL_ZONE).toOffsetDateTime() : null, checkIn);
     }
 }

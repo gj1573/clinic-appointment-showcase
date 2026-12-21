@@ -1,5 +1,6 @@
 package com.clinic.service;
 
+import com.clinic.mapper.ClinicSlotMapper;
 import com.clinic.mapper.NotificationMapper;
 import com.clinic.model.SlotPeriod;
 import org.slf4j.Logger;
@@ -19,10 +20,15 @@ import java.util.List;
 public class NotificationService {
     private static final Logger log = LoggerFactory.getLogger(NotificationService.class);
     private final NotificationMapper events;
+    private final ClinicSlotMapper slots;
+    private final ReminderService reminders;
     private final Clock clock;
     private final TransactionTemplate tx;
 
-    public NotificationService(NotificationMapper events, Clock clock, PlatformTransactionManager manager) {
+    public NotificationService(NotificationMapper events, Clock clock, PlatformTransactionManager manager,
+                               ClinicSlotMapper slots, ReminderService reminders) {
+        this.slots = slots;
+        this.reminders = reminders;
         this.events = events;
         this.clock = clock;
         this.tx = new TransactionTemplate(manager);
@@ -42,8 +48,12 @@ public class NotificationService {
         for (var job : events.due(now)) {
             try {
                 tx.executeWithoutResult(status -> {
+                    boolean reminder = "VISIT_REMINDER".equals(job.event());
+                    if (reminder && slots.lockById(job.slotId()) == null) return;
                     if (events.claim(job.id(), job.attempts(), now) == null) return;
-                    if (events.deliver(job.id(), now) != 1 || events.sent(job.id()) != 1) {
+                    var at = LocalDateTime.ofInstant(clock.instant(), SlotPeriod.HOSPITAL_ZONE);
+                    if (reminder && !reminders.prepare(job.id(), slots.findById(job.slotId()), at)) return;
+                    if (events.deliver(job.id(), at) != 1 || events.sent(job.id()) != 1) {
                         throw new IllegalStateException("站内信写入行数异常");
                     }
                 });
@@ -56,8 +66,9 @@ public class NotificationService {
                         break;
                     }
                 }
-                log.warn("停诊通知 {} 投递失败", job.id(), failure);
-                events.failed(job.id(), job.attempts(), reason, now.plusMinutes(5));
+                log.warn("{} 事件 {} 投递失败", job.event(), job.id(), failure);
+                var retry = LocalDateTime.ofInstant(clock.instant(), SlotPeriod.HOSPITAL_ZONE).plusMinutes(5);
+                events.failed(job.id(), job.attempts(), reason, retry);
             }
         }
     }

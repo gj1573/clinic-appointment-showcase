@@ -34,9 +34,9 @@ async function payload(slot, i) {
   return { patientId: people[i], slotId: slot.id, requestId: randomUUID() }
 }
 
-async function prepare(n, capacity = n) {
+async function prepare(n, capacity = n, time = '08:55:00') {
   const date = nextDate()
-  setClock(date, '08:55:00')
+  setClock(date, time)
   const input = { date, capacity, period: 'AM', doctorId: doctor.staffId }
   const s = expect(await publish(input), 200)
   assert.equal(s.status, 'OPEN')
@@ -82,7 +82,7 @@ async function verify(s, result, n) {
   assert.deepEqual(counts(result), [0, n, 0])
   const state = snapshot(s)
   assert.deepEqual([state.remaining, state.booked, state.seen], [s.capacity, 0, 0])
-  assert.equal(mysql('SELECT COUNT(*) FROM notification_event WHERE slot_id=' + s.id), String(n))
+  assert.equal(mysql("SELECT COUNT(*) FROM notification_event WHERE event='SLOT_SUSPENDED' AND slot_id=" + s.id), String(n))
   assert.deepEqual(await slots(s), [])
   assert.deepEqual(expect(await queue(doctor.token, s.date), 200), [])
   assert.equal(expect(await get(root + '?date=' + s.date, admin.token), 200)[0].status, 'SUSPENDED')
@@ -104,8 +104,10 @@ async function race(s, first, second) {
   return responses
 }
 
+// I1–I3 按排班锁等待数控制先后。提前到默认提醒窗口外，避免定时任务被误计为业务请求。
+const raceTime = '08:25:00'
 async function bookingFirst(first) {
-  const { s, orders } = await prepare(30, 31)
+  const { s, orders } = await prepare(30, 31, raceTime)
   assert.equal((await slots(s))[0].remaining, 1)
   const extra = await payload(s, 30)
   const actions = [() => book(extra), () => stop(s)]
@@ -129,7 +131,7 @@ async function bookingFirst(first) {
 }
 
 async function cancelFirst(first) {
-  const { s, orders } = await prepare(1)
+  const { s, orders } = await prepare(1, 1, raceTime)
   const id = orders[0].row.id
   const actions = [() => cancel(a, id), () => stop(s)]
   const responses = await race(s, ...(first ? actions : actions.reverse()))
@@ -201,19 +203,19 @@ async function failedDelivery() {
   const id = orders[1].row.id
   // 只对第二笔触发外键错误，另外两笔必须独立提交。
   await fault('notification', `SET NEW.event_id=IF((SELECT appointment_id FROM notification_event
-    WHERE id=NEW.event_id)=${id},-1,NEW.event_id)`, async () => {
+    WHERE id=NEW.event_id AND event='SLOT_SUSPENDED')=${id},-1,NEW.event_id)`, async () => {
     await verify(s, expect(await stop(s), 200), 3)
     assert.ok((await delivered(s, 2, 1)).failureReason)
     assert.equal(mysql(`SELECT attempts, next_retry_at IS NOT NULL FROM notification_event
-      WHERE appointment_id=${id} AND status='FAILED'`), '1\t1')
+      WHERE appointment_id=${id} AND event='SLOT_SUSPENDED' AND status='FAILED'`), '1\t1')
     assert.equal((await detail(id)).cancelReason, reason)
   })
   for (const n of [1, 0]) assert.equal(expect(await retry(s), 200), n)
   await delivered(s, 3)
-  const attempts = mysql('SELECT attempts FROM notification_event WHERE slot_id=' + s.id + ' ORDER BY appointment_id')
+  const attempts = mysql("SELECT attempts FROM notification_event WHERE event='SLOT_SUSPENDED' AND slot_id=" + s.id + ' ORDER BY appointment_id')
   assert.equal(attempts, '1\n2\n1')
   const ids = orders.map(o => o.row.id)
-  const letters = expect(await get(inbox, a), 200).filter(l => ids.includes(l.appointmentId))
+  const letters = expect(await get(inbox, a), 200).filter(l => l.event === 'SLOT_SUSPENDED' && ids.includes(l.appointmentId))
   assert.equal(letters.length, 3)
   assert.ok(letters.every(l => l.content.includes(reason) && l.event === 'SLOT_SUSPENDED' && l.sentAt))
   assert.ok(!expect(await get(inbox, b), 200).some(l => ids.includes(l.appointmentId)))
@@ -229,7 +231,7 @@ async function rollback() {
     expect(await stop(s), 500)
     assert.deepEqual(snapshot(s), before)
     assert.deepEqual(await preview(s), pre)
-    assert.equal(mysql('SELECT COUNT(*) FROM notification_event WHERE slot_id=' + s.id), '0')
+    assert.equal(mysql("SELECT COUNT(*) FROM notification_event WHERE event='SLOT_SUSPENDED' AND slot_id=" + s.id), '0')
     for (const order of orders) assert.deepEqual(await detail(order.row.id), order.row)
     console.log('I5 回滚', s.id, before, pre)
   })
@@ -251,7 +253,7 @@ if (phase === '--before-restart') {
   await delivered(s, 3)
   assert.equal(expect(await retry(s), 200), 0)
   assert.equal(snapshot(s).remaining, 3)
-  assert.equal(mysql('SELECT SUM(attempts) FROM notification_event WHERE slot_id=' + s.id), '3')
+  assert.equal(mysql("SELECT SUM(attempts) FROM notification_event WHERE event='SLOT_SUSPENDED' AND slot_id=" + s.id), '3')
   console.log('I4 重启补发通过')
 } else {
   assert.equal(phase, undefined)

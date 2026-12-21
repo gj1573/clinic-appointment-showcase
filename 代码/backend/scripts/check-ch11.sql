@@ -6,7 +6,7 @@ SELECT COUNT(*) FROM (SELECT slot_id,patient_id FROM appointment WHERE status IN
 SELECT COUNT(*) FROM appointment WHERE NOT (active_patient_id <=> IF(status IN ('PENDING','BOOKED','SEEN'),patient_id,NULL));
 SELECT COUNT(*) FROM (SELECT slot_id FROM visit_queue WHERE status IN ('CALLED','IN_SERVICE')
  GROUP BY slot_id HAVING COUNT(*)>1) multiple_current;
-SELECT COUNT(*) FROM appointment a LEFT JOIN notification_event e ON e.appointment_id=a.id
+SELECT COUNT(*) FROM appointment a LEFT JOIN notification_event e ON e.appointment_id=a.id AND e.event='SLOT_SUSPENDED'
  LEFT JOIN notification n ON n.event_id=e.id
  WHERE (a.cancelled_by='ADMIN' AND (e.id IS NULL OR n.event_id IS NULL OR e.recipient_id<>a.owner_user_id OR e.slot_id<>a.slot_id))
  OR (e.id IS NOT NULL AND NOT (a.cancelled_by <=> 'ADMIN'))

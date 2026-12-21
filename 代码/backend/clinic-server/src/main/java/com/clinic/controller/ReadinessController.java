@@ -25,6 +25,11 @@ public class ReadinessController {
             try {
                 jdbc.queryForList("SELECT expires_at FROM appointment LIMIT 0");
                 jdbc.queryForList("SELECT queue_version FROM clinic_slot LIMIT 0");
+                if (!Boolean.TRUE.equals(jdbc.queryForObject("""
+                        SELECT EXISTS(SELECT 1 FROM information_schema.columns
+                          WHERE table_schema=DATABASE() AND table_name='notification_event'
+                            AND column_name='status' AND column_type LIKE '%SKIPPED%')
+                        """, Boolean.class))) return ResponseEntity.status(503).build();
                 return ResponseEntity.ok().build();
             } catch (DataAccessException ignored) {
                 // 禁止返回连接信息和数据库异常。

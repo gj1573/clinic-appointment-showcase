@@ -36,14 +36,17 @@
           <el-button type="danger" @click="run('suspend')">确认停诊</el-button>
         </div>
       </template>
+      <reminder-panel :slot-id="slot.id" :token="token" @expired="$emit('expired', $event)" />
     </template>
   </section>
 </template>
 
 <script>
 import { suspension, suspendSlot, retryNotifications } from './api'
+import ReminderPanel from './ReminderPanel.vue'
 
 export default {
+  components: { ReminderPanel },
   props: { slot: { type: Object, required: true }, token: { type: String, required: true } },
   data() {
     return { summary: null, busy: false, error: '', reason: '', confirming: false, message: '' }

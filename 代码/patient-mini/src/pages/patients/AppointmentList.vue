@@ -62,11 +62,11 @@
           预约详情
         </button>
         <template v-if="!appointment.ended && appointment.status === 'BOOKED' && !appointment.queue">
-          <view v-if="detailId" class="muted">开诊前可取消预约，请在开诊后、收诊前签到。</view>
-          <button v-if="detailId" class="primary" :loading="busyId !== null" :disabled="busyId !== null"
+          <view v-if="detailId && !appointment.canCheckIn" class="muted">开诊前可取消预约。开诊后请刷新详情签到。</view>
+          <button v-if="detailId && appointment.canCheckIn" class="primary" :loading="busyId !== null" :disabled="busyId !== null"
                   @tap="submitArrival(appointment)">到院签到</button>
         </template>
-        <button v-if="!detailId && !appointment.ended && appointment.status === 'BOOKED' && !appointment.queue" class="secondary"
+        <button v-if="!appointment.canCheckIn && !appointment.ended && appointment.status === 'BOOKED' && !appointment.queue" class="secondary"
                 :disabled="busyId !== null" :loading="busyId === appointment.id"
                 @tap="confirmCancel(appointment)">
           取消预约

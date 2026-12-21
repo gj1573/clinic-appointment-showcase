@@ -37,7 +37,7 @@ services:
     command:
       - |
         set -o pipefail
-        for file in /sql/{01,02,03,06,07,08,09,10,12}-*.sql; do
+        for file in /sql/{01,02,03,06,07,08,09,10,12,13}-*.sql; do
           echo "migration $$file"
           sed 's/clinic_appointment/clinic_ch11_demo/g' "$$file" | mysql -hmysql -umigrate --default-character-set=utf8mb4 clinic_ch11_demo
         done
@@ -58,6 +58,9 @@ services:
       CLINIC_REDIS_HOST: redis
       CLINIC_BOOKING_REDIS_LIMIT: 4
       CLINIC_VISIT_CACHE_ENABLED: ${VISIT_CACHE_ENABLED:-false}
+      CLINIC_REMINDER_MINUTES: ${REMINDER_MINUTES:-30}
+      CLINIC_REMINDER_BATCH_SIZE: ${REMINDER_BATCH_SIZE:-50}
+      CLINIC_REMINDER_DELAY_MS: ${REMINDER_DELAY_MS:-10000}
       CLINIC_JWT_SECRET: ${JWT_SECRET:?}
       CLINIC_STAFF_ORIGIN: ${STAFF_ORIGIN:-http://localhost:15611}
       CLINIC_DEMO_ENABLED: ${DEMO_ENABLED:-false}

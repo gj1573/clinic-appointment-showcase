@@ -38,16 +38,18 @@ public interface NotificationMapper {
     })
     List<Message> inbox(long owner);
 
-    record Job(long id, int attempts) {}
+    record Job(long id, int attempts, long slotId, String event) {}
 
     @Select("""
-            SELECT id, attempts FROM notification_event
+            SELECT id, attempts, slot_id, event FROM notification_event
             WHERE status IN ('PENDING','FAILED') AND next_retry_at<=#{now}
             ORDER BY next_retry_at, id LIMIT 50
             """)
     @ConstructorArgs({
             @Arg(column = "id", javaType = long.class),
-            @Arg(column = "attempts", javaType = int.class)
+            @Arg(column = "attempts", javaType = int.class),
+            @Arg(column = "slot_id", javaType = long.class),
+            @Arg(column = "event", javaType = String.class)
     })
     List<Job> due(LocalDateTime now);
 
@@ -57,10 +59,13 @@ public interface NotificationMapper {
             """)
     Long claim(@Param("id") long id, @Param("attempts") int attempts, @Param("now") LocalDateTime now);
 
+    @Select("SELECT EXISTS(SELECT 1 FROM notification WHERE event_id=#{id})")
+    boolean delivered(long id);
+
     @Insert("INSERT INTO notification(event_id,sent_at) VALUES(#{id},#{now})")
     int deliver(@Param("id") long id, @Param("now") LocalDateTime now);
 
-    @Update("UPDATE notification_event SET status='SENT', attempts=attempts+1, next_retry_at=NULL WHERE id=#{id}")
+    @Update("UPDATE notification_event SET status='SENT', attempts=attempts+1, last_error=NULL, next_retry_at=NULL WHERE id=#{id}")
     int sent(long id);
 
     @Update("""

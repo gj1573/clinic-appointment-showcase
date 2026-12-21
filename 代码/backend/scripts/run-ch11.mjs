@@ -25,8 +25,9 @@ const log = (file,text) => appendFileSync(join(out,file),clean(text))
 const env = {...process.env}
 for (const key in env) if (/^(CLINIC_|MYSQL_|SPRING_|VITE_CLINIC_)/i.test(key)) delete env[key]
 const chapter12 = process.argv.includes('--chapter12')
+const chapter13 = process.argv.includes('--chapter13')
 const combined = chapter12 && !process.argv.includes('--push') && !process.argv.includes('--cache')
-const web = process.argv.includes('--web') || combined
+const web = process.argv.includes('--web') || combined || chapter13
 const cache = chapter12 && !process.argv.includes('--push')
 const mysqlPort = web ? 13612 : 13611, redisPort = 16611, port = web ? 18611 : 18613
 const jar = join(work,'clinic.jar')
@@ -35,7 +36,7 @@ const children = new Set()
 const options = {windowsHide:true,encoding:'utf8',cwd:work,env}
 const suites = process.argv.slice(2).filter(s=>!s.startsWith('--'))
 assert.ok(suites.every(s=>['C','D','F','G','H','I','J','K4'].includes(s)))
-const selected = name => chapter12 ? combined && ['F','G'].includes(name) : !web && (!suites.length || suites.includes(name))
+const selected = name => chapter13 ? name==='I' : chapter12 ? combined && ['F','G'].includes(name) : !web && (!suites.length || suites.includes(name))
 console.log({work,out})
 
 function run(exe,args,extra={}) {
@@ -75,7 +76,7 @@ async function wait(child,check) {
 }
 const sql = (input,database) => run('mysql',['--no-defaults','--protocol=TCP','-h127.0.0.1','-P'+mysqlPort,'-uroot',
   '--default-character-set=utf8mb4','-BN',...(database?[database]:[])],{input,env:{...env,MYSQL_PWD:root}})
-const schema = ['01-init','02-clinic-slot','03-appointment','06-visit-queue','07-visit-round','08-attendance','09-suspension','10-confirmation','12-visit-version']
+const schema = ['01-init','02-clinic-slot','03-appointment','06-visit-queue','07-visit-round','08-attendance','09-suspension','10-confirmation','12-visit-version','13-reminder']
 const scriptsFor = (db,n=schema.length) => schema.slice(0,n).map(name=>read('../sql/'+name+'.sql')).join('\n').replaceAll('clinic_appointment', db)
 const snapshot = `SELECT s.id,s.capacity,s.remaining,a.id,a.status,q.queue_no,q.round_no,q.sort_seq,q.status,
  a.attendance,e.status,e.attempts,n.event_id FROM clinic_slot s LEFT JOIN appointment a ON s.id=a.slot_id
@@ -106,7 +107,7 @@ async function database() {
 async function prepare(name,ch,legacy=false) {
   group=name
   db='clinic_ch'+ch+'_k11_'+name.toLowerCase()
-  assert.match(db,/^clinic_ch(0[4-9]|1[012])_k11_[a-z0-9]+$/)
+  assert.match(db,/^clinic_ch(0[4-9]|1[0123])_k11_[a-z0-9]+$/)
   const clock=join(work,db+'.txt')
   writeFileSync(clock,ch==='08'?'2035-01-02T10:00:00+08:00':'2035-01-01T08:30:00+08:00')
   ctx={...env,CLINIC_TEST_GROUP:group,CLINIC_TEST_TRACE:join(out,group+'.jsonl'),
@@ -141,6 +142,7 @@ async function launch({second=false,demoOn=true,confirm=true,limit=0,initial=0}=
     CLINIC_DB_USER:'app',CLINIC_DB_PASSWORD:app,CLINIC_DEMO_ENABLED:String(demoOn),CLINIC_DEMO_PASSWORD:demo,
     CLINIC_CONFIRMATION_ENABLED:String(confirm),CLINIC_JWT_SECRET:jwt,CLINIC_STAFF_ORIGIN:'http://localhost:15611',
     CLINIC_NOTIFY_INITIAL_MS:String(initial),CLINIC_NOTIFY_DELAY_MS:'500',CLINIC_CLOSING_DELAY_MS:'1000',
+    CLINIC_REMINDER_DELAY_MS:group==='M'?'300':'2000',CLINIC_REMINDER_BATCH_SIZE:group==='M'?'2':'50',
     CLINIC_EXPIRY_BATCH_SIZE:'3',CLINIC_EXPIRY_DELAY_MS:'500',CLINIC_BOOKING_REDIS_LIMIT:String(limit),
     CLINIC_REDIS_PORT:String(redisPort),CLINIC_BOOKING_REDIS_KEY_PREFIX:db,
     CLINIC_VISIT_CACHE_ENABLED:String(cache),CLINIC_VISIT_CACHE_PREFIX:db+':visits'}
@@ -308,9 +310,25 @@ async function visits() {
     await regression()
   }
 }
+async function reminders() {
+  await prepare('M','13')
+  await launch()
+  await previews()
+  Object.assign(process.env,ctx)
+  const {verifyReminders}=await import('./verify-ch13.mjs')
+  await verifyReminders({out,demo,log:line=>log('M.txt',line+'\n'),
+    restart:async(initial=0,whileStopped=()=>{})=>{
+      await stop(api)
+      await whileStopped()
+      await launch({initial})
+    }})
+  await finish()
+  await regression()
+}
 try {
   await database()
-  if(chapter12) await visits()
+  if(chapter13) await reminders()
+  else if(chapter12) await visits()
   else if(web) await browser()
   else await regression()
   console.log('OK',out)

@@ -158,11 +158,20 @@ export async function testBrowser({out,demo,ctx,jwt,query,dump,restart}) {
       await click(p,'排班查询')
       await click(p,'我的预约')
       await p.locator('.appointment').filter({hasText:'上午'}).getByText('预约详情').click()
-      await see(p,'到院签到')
+      await see(p,'开诊前可取消预约')
     }
+    // 两个调度独立执行，先观察送达，再把医院时钟推进到开诊后。
+    const sentReminders="SELECT COUNT(*) FROM notification_event WHERE event='VISIT_REMINDER' AND status='SENT'"
+    for(let i=0;i<80 && query(sentReminders)!=='2';i++) await delay(150)
+    assert.equal(query(sentReminders),'2')
+    dump('开诊前提醒已送达')
     writeFileSync(ctx.CLINIC_TEST_CLOCK_FILE+'.new',day+'T09:01:00+08:00')
     renameSync(ctx.CLINIC_TEST_CLOCK_FILE+'.new',ctx.CLINIC_TEST_CLOCK_FILE)
     for(const p of Object.values(pages)) await p.clock.setFixedTime(new Date(day+'T09:01:00+08:00'))
+    for(const p of [a,b]) {
+      await click(p,'刷新详情')
+      await see(p,'到院签到')
+    }
     await timeout(a,/\/check-in$/,'到院签到',()=>see(a,'候诊号 1'))
     await click(b,'到院签到')
     await see(b,'候诊号 2')
@@ -233,7 +242,8 @@ export async function testBrowser({out,demo,ctx,jwt,query,dump,restart}) {
     await click(a,'重新选号')
     await see(a,'该科室当天暂无可预约时段')
     await click(b,'站内信')
-    await see(b,'暂无站内信')
+    await see(b,'就诊提醒 · 预约号 '+second)
+    assert.equal(await b.getByText('停诊通知').count(),0)
     await expire(b,/\/api\/user\/notifications/,'刷新站内信','患者登录')
     await click(b,'患者 B')
     await see(b,'查询排班')
@@ -243,8 +253,9 @@ export async function testBrowser({out,demo,ctx,jwt,query,dump,restart}) {
     const result=query(`SELECT a.id,a.status,q.queue_no,q.round_no,q.sort_seq,q.status
       FROM appointment a JOIN visit_queue q ON q.appointment_id=a.id ORDER BY q.sort_seq`)
     assert.equal(result,`${second}\tSEEN\t2\t1\t2\tCOMPLETED\n${first}\tSEEN\t1\t2\t3\tCOMPLETED`)
-    assert.equal(query('SELECT appointment_id,status,attempts FROM notification_event'),pm+'\tSENT\t2')
-    assert.equal(query('SELECT COUNT(*) FROM notification'),'1')
+    assert.equal(query("SELECT appointment_id,status,attempts FROM notification_event WHERE event='SLOT_SUSPENDED'"),pm+'\tSENT\t2')
+    assert.equal(query("SELECT GROUP_CONCAT(appointment_id ORDER BY appointment_id) FROM notification_event WHERE event='VISIT_REMINDER' AND status='SENT'"),first+','+second)
+    assert.equal(query('SELECT COUNT(*) FROM notification'),'3')
     assert.equal(query('SELECT COUNT(*) FROM appointment'),'4')
     log({first,second,old,pm,result})
     console.log('K2 / E1 / E2',result)

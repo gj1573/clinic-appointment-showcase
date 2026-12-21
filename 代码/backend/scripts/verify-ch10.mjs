@@ -169,7 +169,7 @@ async function cancelAndStop() {
   }
   for (let i = 0; i < 50 && (await preview()).sent !== 2; i++) await delay(200)
   assert.equal(mysql(`SELECT GROUP_CONCAT(e.appointment_id ORDER BY e.appointment_id)
-    FROM notification_event e JOIN notification n ON e.id=n.event_id WHERE e.slot_id=${mix.id}`), live.id + ',' + booked.id)
+    FROM notification_event e JOIN notification n ON e.id=n.event_id WHERE e.event='SLOT_SUSPENDED' AND e.slot_id=${mix.id}`), live.id + ',' + booked.id)
   console.log('J4 通过', await preview())
 }
 

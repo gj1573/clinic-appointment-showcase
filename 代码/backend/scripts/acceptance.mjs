@@ -128,7 +128,16 @@ function report(name, slot, before, responses, ids) {
 function setClock(date, time) {
   const temporary = clockFile + '.' + fixture
   writeFileSync(temporary, `${date}T${time}+08:00\n`, 'utf8')
-  renameSync(temporary, clockFile)
+  // Windows 上测试后端读取时钟时可能短暂阻止替换，仍只做原子改名。
+  for (let attempt = 0; ; attempt++) {
+    try {
+      renameSync(temporary, clockFile)
+      return
+    } catch (error) {
+      if (process.platform !== 'win32' || !['EPERM','EBUSY'].includes(error.code) || attempt >= 20) throw error
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10)
+    }
+  }
 }
 
 // 独立连接持有行锁，通过控制释放顺序复现两个动作的竞争。
