@@ -4,6 +4,7 @@ import com.clinic.common.ApiException;
 import com.clinic.mapper.ClinicSlotMapper;
 import com.clinic.mapper.NotificationMapper;
 import com.clinic.mapper.SuspensionMapper;
+import com.clinic.mapper.WaitlistMapper;
 import com.clinic.model.ClinicSlot;
 import com.clinic.model.SlotPeriod;
 import org.springframework.http.HttpStatus;
@@ -20,9 +21,12 @@ public class SuspensionService {
     private final ClinicSlotMapper slots;
     private final SuspensionMapper suspensions;
     private final NotificationMapper events;
+    private final WaitlistMapper waitlist;
     private final Clock clock;
 
-    public SuspensionService(ClinicSlotMapper slots, SuspensionMapper suspensions, NotificationMapper events, Clock clock) {
+    public SuspensionService(ClinicSlotMapper slots, SuspensionMapper suspensions, NotificationMapper events,
+                             Clock clock, WaitlistMapper waitlist) {
+        this.waitlist = waitlist;
         this.slots = slots;
         this.suspensions = suspensions;
         this.events = events;
@@ -65,6 +69,7 @@ public class SuspensionService {
         }
         int expired = suspensions.expire(id, now);
         int changed = suspensions.cancel(id, reason, now);
+        waitlist.suspend(id);
         int released = expired + changed;
         // 如时钟回拨前已有接诊或签到，拒绝整场操作，避免只停掉部分预约。
         if (released != slot.capacity() - slot.remaining()) {

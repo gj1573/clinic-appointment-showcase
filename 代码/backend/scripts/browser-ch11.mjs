@@ -28,7 +28,8 @@ export async function testBrowser({out,demo,ctx,jwt,query,dump,restart}) {
       log({name,path:new URL(response.url()).pathname,method:response.request().method(),http:response.status(),
         error:response.ok()?undefined:msg,id:data?.id,slotId:data?.slotId,status:data?.status,
         number:data?.queue?.number,visit:data?.queue?.status,round:data?.queue?.round,
-        waiting:data?.waiting?.map(r=>r.id),sent:data?.sent,failed:data?.failed})
+        waiting:Array.isArray(data?.waiting)?data.waiting.map(r=>r.id):data?.waiting,
+        offered:data?.offered,sent:data?.sent,failed:data?.failed})
     })
     await page.goto('http://localhost:'+(mobile?15612:15611))
     return page
@@ -144,7 +145,9 @@ export async function testBrowser({out,demo,ctx,jwt,query,dump,restart}) {
     const old=await confirm(a)
     await click(b,'提交占号')
     await see(b,'已约满')
-    assert.ok(await b.locator('.slot-row').last().locator('uni-button').evaluate(el=>el.hasAttribute('disabled')))
+    const full=b.locator('.slot-row').last()
+    await see(full,'登记候补')
+    assert.equal(await full.getByText('选择',{exact:true}).count(),0)
     await click(a,'返回预约列表')
     await a.locator('.appointment').filter({hasText:'下午'}).getByText('取消预约').click()
     await click(a,'确认取消')

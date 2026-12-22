@@ -24,6 +24,7 @@ public class ReadinessController {
         if (availability.getReadinessState() == ReadinessState.ACCEPTING_TRAFFIC) {
             try {
                 jdbc.queryForList("SELECT expires_at FROM appointment LIMIT 0");
+                jdbc.queryForList("SELECT waiting_patient_id, appointment_id FROM waitlist_entry LIMIT 0");
                 jdbc.queryForList("SELECT queue_version FROM clinic_slot LIMIT 0");
                 if (!Boolean.TRUE.equals(jdbc.queryForObject("""
                         SELECT EXISTS(SELECT 1 FROM information_schema.columns

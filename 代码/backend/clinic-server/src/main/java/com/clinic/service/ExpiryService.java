@@ -2,6 +2,7 @@ package com.clinic.service;
 
 import com.clinic.mapper.ClinicSlotMapper;
 import com.clinic.mapper.ExpiryMapper;
+import com.clinic.mapper.WaitlistMapper;
 import com.clinic.mapper.ExpiryMapper.Candidate;
 import com.clinic.model.SlotPeriod;
 import org.slf4j.Logger;
@@ -23,11 +24,16 @@ public class ExpiryService {
     private final ExpiryMapper expiry;
     private final ClinicSlotMapper slots;
     private final TransactionTemplate transaction;
+    private final WaitlistService waitlist;
+    private final WaitlistMapper entries;
     private final int size;
 
     public ExpiryService(Clock clock, ExpiryMapper expiry, ClinicSlotMapper slots,
+                         WaitlistService waitlist, WaitlistMapper entries,
                          PlatformTransactionManager manager, @Value("${clinic.booking.expiry-batch-size}") int size) {
         if (size < 1) throw new IllegalArgumentException("到期扫描批大小须为正数");
+        this.waitlist = waitlist;
+        this.entries = entries;
         this.clock = clock;
         this.expiry = expiry;
         this.slots = slots;
@@ -48,7 +54,29 @@ public class ExpiryService {
         do {
             after = scanBatch(through, after);
         } while (after != null);
+        expireWaiting(through);
         log.debug("到期扫描完成 {}", through);
+    }
+
+    // 即使本场所有人都已确认、没有到期占号，开诊仍须结束等待。
+    private void expireWaiting(LocalDateTime through) {
+        long after = 0;
+        while (true) {
+            var ids = entries.started(after, through, SlotPeriod.AM.startTime(), SlotPeriod.PM.startTime(), size);
+            for (long id : ids) {
+                try {
+                    transaction.executeWithoutResult(tx -> {
+                        if (slots.lockById(id) != null && !now().isBefore(slots.findById(id).startsAt().toLocalDateTime())) {
+                            entries.expireWaiting(id);
+                        }
+                    });
+                } catch (RuntimeException failure) {
+                    log.error("排班 {} 结束候补回滚，下轮重试", id, failure);
+                }
+                after = id;
+            }
+            if (ids.size() < size) return;
+        }
     }
 
     Candidate scanBatch(LocalDateTime through, Candidate after) {
@@ -72,7 +100,7 @@ public class ExpiryService {
         int changed = expiry.expire(row.id(), row.slotId(), lockedAt);
         log.debug("到期核对 {}，锁内时间 {}，命中 {}", row.id(), lockedAt, changed);
         if (changed == 0) return false;
-        if (slots.returnOne(row.slotId()) != 1) throw new IllegalStateException("超时回补失败");
+        waitlist.release(row.slotId(), row.id(), "EXPIRED", lockedAt);
         return true;
     }
 }

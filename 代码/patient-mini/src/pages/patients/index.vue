@@ -37,6 +37,9 @@
         <button class="small" :class="section === 'appointments' ? 'tab-active' : 'secondary'" @tap="showAppointments()">
           我的预约
         </button>
+        <button class="small" :class="section === 'waitlist' ? 'tab-active' : 'secondary'" @tap="section = 'waitlist'">
+          我的候补
+        </button>
         <button class="small" :class="section === 'inbox' ? 'tab-active' : 'secondary'" @tap="section = 'inbox'">
           站内信
         </button>
@@ -47,8 +50,9 @@
 
       <view v-show="section === 'slots'">
         <view v-if="slotNotice" class="card error" role="alert">{{ slotNotice }}</view>
-        <slot-search :token="token" :visible="section === 'slots'" @expired="signOut" @select="selectSlot" />
+        <slot-search :token="token" :visible="section === 'slots'" :resume="resume" @expired="signOut" @select="selectSlot" @open="showAppointments" />
       </view>
+      <waitlist-list v-if="section === 'waitlist'" :token="token" :resume="resume" @expired="signOut" @open="showAppointments" />
       <notification-list v-if="section === 'inbox'" :token="token" @expired="signOut" @open="showAppointments" />
       <template v-if="section === 'appointments'">
         <view v-if="bookingNotice" class="card success" role="status">{{ bookingNotice }}</view>
@@ -57,7 +61,7 @@
                           @expired="signOut" @reselect="showSlots()" @cancel-start="bookingNotice = ''" />
       </template>
       <view v-if="section === 'confirm'" class="card">
-        <view class="heading">{{ selectedSlot.confirmationRequired ? '核对占号信息' : '确认挂号' }}</view>
+        <view class="heading">{{ joining ? '核对候补信息' : selectedSlot.confirmationRequired ? '核对占号信息' : '确认挂号' }}</view>
         <view class="summary">{{ selectedSlot.departmentName }} · {{ selectedSlot.doctorName }}</view>
         <view class="muted">
           {{ selectedSlot.date }} {{ selectedSlot.period === 'AM' ? '上午' : '下午' }}
@@ -77,13 +81,16 @@
                 :disabled="submitting" @change="choosePatient">
           <view class="picker-value">{{ patients[patientIndex]?.displayName || '请选择就诊人' }} ⌄</view>
         </picker>
-        <view v-if="selectedSlot.confirmationRequired" class="muted">
+        <view v-if="joining" class="muted">
+          候补按登记顺序递补，等待期间不占号。请留意站内信，获得预留后须在 15 分钟内、开诊前确认。
+        </view>
+        <view v-else-if="selectedSlot.confirmationRequired" class="muted">
           提交后请在 15 分钟内、开诊前确认预约。超时将释放号源。
         </view>
         <view v-if="bookingError" class="error" role="alert">{{ bookingError }}</view>
         <button v-if="patients.length" class="primary" :loading="submitting"
                 :disabled="submitting || patientIndex < 0 || loading || !!listError" @tap="submitBooking">
-          {{ bookingError ? '重试原请求' : selectedSlot.confirmationRequired ? '提交占号' : '确认挂号' }}
+          {{ bookingError ? '重试原请求' : joining ? '确认登记候补' : selectedSlot.confirmationRequired ? '提交占号' : '确认挂号' }}
         </button>
         <button class="secondary small retry" :disabled="submitting" @tap="showSlots()">返回选号</button>
       </view>
@@ -122,7 +129,8 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { onLoad, onShow } from '@dcloudio/uni-app'
-import { addPatient, bookAppointment, demoEnabled, listPatients, login } from '../../api'
+import { addPatient, bookAppointment, demoEnabled, joinWaitlist, listPatients, login } from '../../api'
+import WaitlistList from './WaitlistList.vue'
 import { newRequestId } from '../../requestId'
 import AppointmentList from './AppointmentList.vue'
 import NotificationList from './NotificationList.vue'
@@ -141,6 +149,7 @@ const saving = ref(false)
 const error = ref('')
 const listError = ref('')
 const selectedSlot = ref(null)
+const joining = computed(() => selectedSlot.value?.remaining === 0 && selectedSlot.value.confirmationRequired)
 const patientId = ref(null)
 const patientIndex = computed(() => patients.value.findIndex(patient => patient.id === patientId.value))
 const addingForBooking = ref(false)
@@ -237,16 +246,22 @@ async function submitBooking() {
   const requestSession = sessionVersion
   const slotId = selectedSlot.value.id
   const chosenPatientId = patientId.value
-  const key = slotId + ':' + chosenPatientId
+  const key = (joining.value ? 'wait:' : 'book:') + slotId + ':' + chosenPatientId
   submitting.value = true
   bookingError.value = ''
   try {
     const requestId = pendingBookings.get(key) || await newRequestId()
     if (requestSession !== sessionVersion) return
     pendingBookings.set(key, requestId)
-    const row = await bookAppointment(token.value, { requestId, patientId: chosenPatientId, slotId })
+    const submit = joining.value ? joinWaitlist : bookAppointment
+    const row = await submit(token.value, { requestId, patientId: chosenPatientId, slotId })
     if (requestSession !== sessionVersion) return
     pendingBookings.delete(key)
+    if (joining.value) {
+      selectedSlot.value = null
+      section.value = 'waitlist'
+      return
+    }
     if (row.status === 'PENDING') rememberPending(row.id)
     showAppointments(row.status === 'BOOKED' ? 0 : row.id)
     bookingNotice.value = row.status === 'BOOKED' ? '挂号成功' : ''

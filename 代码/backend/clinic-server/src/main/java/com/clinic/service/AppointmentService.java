@@ -30,13 +30,16 @@ public class AppointmentService {
     private final ClinicSlotMapper slots;
     private final Clock clock;
     private final BookingAdmission admission;
+    private final WaitlistService waitlist;
     private final boolean confirmationEnabled;
     private final TransactionTemplate bookingTransaction;
     private final TransactionTemplate statusTransaction;
 
     public AppointmentService(AppointmentMapper appointments, PatientMapper patients, ClinicSlotMapper slots,
                               Clock clock, PlatformTransactionManager transactionManager, BookingAdmission admission,
+                              WaitlistService waitlist,
                               @Value("${clinic.booking.confirmation-enabled}") boolean confirmationEnabled) {
+        this.waitlist = waitlist;
         this.confirmationEnabled = confirmationEnabled;
         this.appointments = appointments;
         this.patients = patients;
@@ -72,7 +75,9 @@ public class AppointmentService {
             var now = clock.instant();
             if ("BOOKED".equals(current.status())) return current.asOf(now);
             if (current.awaitingConfirmation(now) && "OPEN".equals(slots.findById(current.slotId()).status())) {
-                appointments.confirm(id, LocalDateTime.ofInstant(now, SlotPeriod.HOSPITAL_ZONE));
+                if (appointments.confirm(id, LocalDateTime.ofInstant(now, SlotPeriod.HOSPITAL_ZONE)) == 1) {
+                    waitlist.confirmed(id);
+                }
                 // 条件更新即使未命中也要重读，已提交的确认可直接重放。
                 current = requireOwned(appointments.findByOwner(id, ownerUserId));
                 if ("BOOKED".equals(current.status())) return current.asOf(now);
@@ -97,10 +102,9 @@ public class AppointmentService {
             if (current.ended() || current.queue() != null || !now.isBefore(current.startsAt().toInstant())) {
                 throw new ApiException(HttpStatus.CONFLICT, "该时段已开始，无法取消预约");
             }
-            int changed = appointments.cancel(current.id(), LocalDateTime.ofInstant(now, SlotPeriod.HOSPITAL_ZONE));
-            // 只有本次成功取消的一方才补回余号。回补异常会使状态更新一并回滚。
-            if (changed == 1 && slots.returnOne(current.slotId()) != 1) {
-                throw new IllegalStateException("取消预约后无法回补排班余号 " + current.slotId());
+            var at = LocalDateTime.ofInstant(now, SlotPeriod.HOSPITAL_ZONE);
+            if (appointments.cancel(current.id(), at) == 1) {
+                waitlist.release(current.slotId(), current.id(), "CANCELLED", at);
             }
             // UPDATE 清除 MyBatis 会话缓存。使用 READ COMMITTED 可以在更新 0 行时读到最新已提交状态。
             return cancelResult(requireOwned(appointments.findByOwner(id, ownerUserId)));

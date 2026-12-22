@@ -9,6 +9,11 @@
     <p v-if="error" role="alert" class="error">{{ error }}</p>
     <p v-if="message" role="status">{{ message }}</p>
     <template v-if="summary && !busy">
+      <p v-if="counts" class="wait-counts">
+        <strong>挂号候补</strong> · 等待 {{ counts.waiting }} 人 · 已预留 {{ counts.offered }} 人
+        <span v-if="!counts.waiting && !counts.offered">（暂无有效候补）</span>
+      </p>
+      <p v-else class="error" role="alert">候补人数加载失败，请刷新详情重试。</p>
       <template v-if="summary.status === 'SUSPENDED'">
         <p><strong>已停诊</strong> · {{ summary.suspendedAt.slice(0, 19).replace('T', ' ') }} · 管理员 {{ summary.suspendedBy }}</p>
         <p class="reason">停诊原因：{{ summary.reason }}</p>
@@ -23,7 +28,7 @@
       <p v-else-if="!summary.canSuspend">本场已开始或已收诊，无法整场停诊。</p>
       <template v-else>
         <p>预计影响 {{ summary.affected }} 人，其中 {{ summary.unconfirmed }} 人待确认。</p>
-        <p>提交时将取消并通知本场已预约和仍在确认期内的患者，包括预览后新增的预约。超时占号只释放，不发送停诊通知。</p>
+        <p>停诊将终止本场候补，取消并通知已预约和仍在确认期内的患者，包括预览后新增的预约。超时占号只释放，不发送停诊通知。</p>
         <label>停诊原因（将发送给患者）
           <textarea v-model="reason" rows="3" maxlength="500" :disabled="confirming" />
         </label>
@@ -42,14 +47,14 @@
 </template>
 
 <script>
-import { suspension, suspendSlot, retryNotifications } from './api'
+import { suspension, suspendSlot, retryNotifications, waitlistCounts } from './api'
 import ReminderPanel from './ReminderPanel.vue'
 
 export default {
   components: { ReminderPanel },
   props: { slot: { type: Object, required: true }, token: { type: String, required: true } },
   data() {
-    return { summary: null, busy: false, error: '', reason: '', confirming: false, message: '' }
+    return { summary: null, counts: null, busy: false, error: '', reason: '', confirming: false, message: '' }
   },
   mounted() { this.run('load') },
   methods: {
@@ -68,6 +73,12 @@ export default {
           ? await suspendSlot(this.token, id, this.reason.trim())
           : await suspension(this.token, id)
         if (this.summary.status === 'SUSPENDED') this.$emit('suspended', id)
+        try {
+          this.counts = await waitlistCounts(this.token, id)
+        } catch (failure) {
+          this.counts = null
+          if (failure.status === 401) this.$emit('expired', failure.message)
+        }
       } catch (failure) {
         this.summary = null
         if (failure.status === 401) this.$emit('expired', failure.message)

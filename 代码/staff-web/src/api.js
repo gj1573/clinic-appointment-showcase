@@ -46,6 +46,10 @@ export function suspension(token, id) {
   return request(`/api/admin/slots/${id}/suspension`, { token })
 }
 
+export function waitlistCounts(token, id) {
+  return request(`/api/admin/slots/${id}/waitlist`, { token })
+}
+
 export function suspendSlot(token, id, reason) {
   return request(`/api/admin/slots/${id}/suspend`, { method: 'POST', token, body: { reason } })
 }

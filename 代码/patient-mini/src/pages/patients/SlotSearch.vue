@@ -34,28 +34,34 @@
             <view class="doctor">{{ slot.doctorName }}</view>
             <view class="muted">{{ slot.startsAt.slice(11, 16) }}–{{ slot.endsAt.slice(11, 16) }} · 余号 {{ slot.remaining }}</view>
           </view>
-          <button class="slot-button secondary" :disabled="slot.remaining === 0" @tap="emit('select', slot)">
-            {{ slot.remaining === 0 ? '已约满' : '选择' }}
+          <button class="slot-button secondary" :disabled="slot.remaining === 0 && !slot.confirmationRequired" @tap="emit('select', slot)">
+            {{ slot.remaining ? '选择' : slot.confirmationRequired ? '登记候补' : '已约满' }}
           </button>
         </view>
         <button class="secondary retry" @tap="loadSlots">刷新排班</button>
+        <view v-if="visible && hasWaitlist" class="retry">
+          <waitlist-list compact :token="token" :slots="slots" :resume="resume"
+                         @expired="emit('expired', $event)" @open="emit('open', $event)" />
+        </view>
       </template>
     </template>
   </view>
 </template>
 
 <script setup>
-import { onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { listDepartments, listPatientSlots } from '../../api'
+import WaitlistList from './WaitlistList.vue'
 
 // 筛选和展示由本组件处理，选择排班或登录失效时通知父页面。
-const props = defineProps({ token: { type: String, required: true }, visible: Boolean })
-const emit = defineEmits(['expired', 'select'])
+const props = defineProps({ token: { type: String, required: true }, visible: Boolean, resume: Number })
+const emit = defineEmits(['expired', 'select', 'open'])
 // 将当前时间换算为上海当地日期，设备处于其他时区时也能得到正确的默认日期。
 const date = ref(new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10))
 const departments = ref([])
 const departmentIndex = ref(0)
 const slots = ref([])
+const hasWaitlist = computed(() => slots.value.some(slot => !slot.remaining && slot.confirmationRequired))
 const departmentsLoading = ref(true)
 const departmentsError = ref('')
 const loading = ref(false)

@@ -64,6 +64,18 @@ export function listAppointments(token) {
   return request('/api/user/appointments', { token })
 }
 
+export function joinWaitlist(token, data) {
+  return request('/api/user/waitlist', { token, method: 'POST', data })
+}
+
+export function listWaitlist(token) {
+  return request('/api/user/waitlist', { token })
+}
+
+export function cancelWaitlist(token, id) {
+  return request(`/api/user/waitlist/${id}/cancel`, { token, method: 'POST' })
+}
+
 export function listNotifications(token) {
   return request('/api/user/notifications', { token })
 }

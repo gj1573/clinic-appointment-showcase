@@ -56,6 +56,8 @@ jobs:
         run: node scripts/verify-ch12.mjs
       - name: M1–M2 visit reminders, delivery recovery and suspension regression
         run: node scripts/verify-ch13.mjs
+      - name: N1–N5 waitlist allocation, suspension and expiry regression
+        run: node scripts/verify-ch14.mjs
       - name: Retain regression evidence
         if: always()
         uses: actions/upload-artifact@v4

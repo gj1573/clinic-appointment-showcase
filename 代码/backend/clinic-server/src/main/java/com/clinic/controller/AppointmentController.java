@@ -57,8 +57,8 @@ public class AppointmentController {
     @PostMapping
     public Result<Appointment> book(@RequestAttribute(AuthInterceptor.CURRENT_IDENTITY) Identity identity,
                                     @RequestBody BookingInput body) {
-        long patientId = positiveId(body.patientId(), "就诊人 ID 须为正整数");
-        long slotId = positiveId(body.slotId(), "排班 ID 须为正整数");
+        long patientId = body.requirePatient();
+        long slotId = body.requireSlot();
         return Result.success(appointments.book(identity.id(), patientId, slotId, RequestKey.parse(body.requestId())));
     }
 
@@ -90,5 +90,7 @@ public class AppointmentController {
 
     public record BookingInput(JsonNode patientId, JsonNode slotId,
                                @JsonDeserialize(using = StrictTextDeserializer.class) String requestId) {
+        long requirePatient() { return positiveId(patientId, "就诊人 ID 须为正整数"); }
+        long requireSlot() { return positiveId(slotId, "排班 ID 须为正整数"); }
     }
 }

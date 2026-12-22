@@ -7,11 +7,11 @@
     <template v-else>
       <view v-for="letter in letters" :key="letter.id" class="letter">
         <view class="subject" :class="{ reminder: letter.event === 'VISIT_REMINDER' }">
-          {{ letter.event === 'VISIT_REMINDER' ? '就诊提醒' : '停诊通知' }} · 预约号 {{ letter.appointmentId }}
+          {{ subjects[letter.event] }} · 预约号 {{ letter.appointmentId }}
         </view>
         <view class="muted">{{ letter.sentAt.slice(0, 19).replace('T', ' ') }}</view>
         <view class="body">{{ letter.content }}</view>
-        <button @tap="emit('open', letter.appointmentId)">{{ letter.event === 'VISIT_REMINDER' ? '查看预约详情' : '查看原预约' }}</button>
+        <button @tap="emit('open', letter.appointmentId)">{{ actions[letter.event] }}</button>
       </view>
     </template>
     <button class="refresh" :disabled="loading" @tap="refresh">{{ error ? '重新加载' : '刷新站内信' }}</button>
@@ -27,6 +27,8 @@ const emit = defineEmits(['expired', 'open'])
 const loading = ref(false)
 const error = ref('')
 const letters = ref([])
+const subjects = { VISIT_REMINDER: '就诊提醒', SLOT_SUSPENDED: '停诊通知', WAITLIST_OFFER: '候补预留' }
+const actions = { VISIT_REMINDER: '查看预约详情', SLOT_SUSPENDED: '查看原预约', WAITLIST_OFFER: '查看并处理预留' }
 let active = true
 onMounted(refresh)
 onUnmounted(() => { active = false })
