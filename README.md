@@ -12,9 +12,51 @@
 
 [架构与数据模型](资料/系统架构.md) · [五个技术问题](资料/核心技术设计.md) · [运行项目](代码/运行说明.md) · [三分钟演示](代码/演示与验证.md#三分钟演示提纲) · [回归记录](资料/回归验证.md)
 
-![上午场实测。管理员发布两个号，小禾超时重试后只占一个号。开诊后小禾过号重排，重启后先接诊小雨，再接诊小禾。](资料/截图/visit-demo.gif)
+## 从挂号到接诊
 
-*约 20 秒，来自[一次浏览器回归](https://github.com/gj1573/clinic-appointment-showcase/actions/runs/50947468955)的六张关键截图。患者端为 H5 模拟登录，人员与排班均为虚构数据。*
+点击标题展开或收起截图，可同时打开多个步骤对照查看。[截图来自浏览器回归](https://github.com/gj1573/clinic-appointment-showcase/actions/runs/50947468955)，患者端使用 H5 模拟登录，人员与排班均为虚构数据。
+
+<details open>
+<summary><strong>01 · 管理员</strong>　发布上午排班，开放 2 个号</summary>
+
+![林医生上午可接诊两人，排班发布后余号为 2。](资料/截图/visit-01-slots.png)
+
+</details>
+
+<details>
+<summary><strong>02 · 患者</strong>　请求超时后重试，只扣 1 个号</summary>
+
+![小禾首次占号已写入数据库，使用同一请求键重试后拿到原预约。](资料/截图/visit-02-retry.png)
+
+</details>
+
+<details>
+<summary><strong>03 · 医生</strong>　核对名单，两人已确认、尚未签到</summary>
+
+![小禾和小雨都已确认预约，签到后才进入候诊队列。](资料/截图/visit-03-roster.png)
+
+</details>
+
+<details>
+<summary><strong>04 · 患者</strong>　1 号过号后重新排队，保留原号</summary>
+
+![小禾错过叫号，重新入队后仍是 1 号，排在 2 号小雨之后。](资料/截图/visit-04-requeue.png)
+
+</details>
+
+<details>
+<summary><strong>05 · 医生</strong>　服务重启后，先叫 2 号再叫 1 号</summary>
+
+![后端重启后恢复候诊顺序，队首是小雨，其次是小禾。](资料/截图/visit-05-restart.png)
+
+</details>
+
+<details>
+<summary><strong>06 · 医生</strong>　完成两次接诊，核对最终状态</summary>
+
+![医生先接诊小雨，再接诊小禾。两笔预约均已完成，余号为 0。](资料/截图/visit-06-completed.png)
+
+</details>
 
 ## 并发和故障下，哪些结果必须保持不变
 
