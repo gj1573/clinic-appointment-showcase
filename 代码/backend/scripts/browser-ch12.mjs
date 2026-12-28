@@ -73,11 +73,11 @@ export async function browserVisits({out,demo,write,firstCall,disconnected,grain
       await see(a,'第 2 轮')
       await see(a,'等待叫号')
       await see(doc,'叫下一位')
-      const rows = await doc.locator('.arrival tbody tr').allInnerTexts()
-      assert.equal(rows.length,2)
-      assert.match(rows[0],/小雨.*第 1 轮/)
-      assert.match(rows[1],/小禾.*第 2 轮/)
-      return rows
+      const rows = doc.locator('.arrival tbody tr')
+      assert.equal(await rows.count(),2)
+      assert.deepEqual(await rows.locator('.patient-name').allInnerTexts(),['小雨','小禾'])
+      assert.deepEqual(await rows.locator('.badge + .muted').allInnerTexts(),['第 1 轮','第 2 轮'])
+      return rows.allInnerTexts()
     }
     write('L2 双端断线恢复',await order())
     for (const {release,sent} of pending) {
