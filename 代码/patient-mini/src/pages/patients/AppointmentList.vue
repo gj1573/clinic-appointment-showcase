@@ -1,49 +1,68 @@
 <template>
-  <view class="card">
-    <view class="heading">{{ detailId ? '预约详情' : '我的预约' }}</view>
-    <view class="muted" role="status">{{ connection }}</view>
+  <view>
+    <view class="section-head">
+      <view class="heading">{{ detailId ? '预约详情' : '我的预约' }}</view>
+      <button class="refresh" :disabled="loading || busyId !== null" @tap="open(detailId)">
+        <clinic-icon name="refresh" :size="16" />
+        {{ error ? '重新加载' : detailId ? '刷新详情' : '刷新预约' }}
+      </button>
+    </view>
+    <view class="connection muted" :class="{ connected: connection === '实时连接正常' }" role="status">{{ connection }}</view>
     <view v-if="actionError" class="error" role="alert">{{ actionError }}</view>
-    <view v-if="notice" class="status" role="status">{{ notice }}</view>
-    <view v-if="loading" class="muted">正在查询预约…</view>
+    <view v-if="notice" class="notice" role="status">{{ notice }}</view>
+    <view v-if="loading" class="card empty">正在查询预约…</view>
     <view v-else-if="error" class="error">{{ error }}</view>
     <template v-else>
-      <view v-if="!appointments.length" class="muted">{{ detailId ? '未找到该预约，请返回列表刷新。' : '暂无预约，可前往排班查询挂号。' }}</view>
-      <view v-for="appointment in appointments" :key="appointment.id" class="appointment">
+      <view v-if="!appointments.length" class="card empty">
+        <view class="symbol"><clinic-icon name="appointments" :size="32" /></view>
+        {{ detailId ? '未找到该预约，请返回列表刷新。' : '暂无预约，可前往排班查询挂号。' }}
+        <button v-if="!detailId" class="secondary small" @tap="emit('reselect')">去挂号</button>
+      </view>
+      <view v-for="appointment in appointments" :key="appointment.id" class="card appointment">
         <view class="summary">
           <text class="doctor">{{ appointment.departmentName }} · {{ appointment.doctorName }}</text>
-          <text class="status">{{ summary(appointment) }}</text>
+          <text class="status badge" :class="{
+            attention: appointment.status === 'PENDING' || appointment.attendance === 'REVIEW_REQUIRED',
+            inactive: appointment.status === 'CANCELLED' || appointment.status === 'EXPIRED' || appointment.attendance === 'NO_SHOW'
+          }">{{ summary(appointment) }}</text>
         </view>
-        <view class="muted">
+        <view class="info">
+          <clinic-icon name="slots" :size="17" color="#647895" />
           {{ appointment.date }} {{ appointment.period === 'AM' ? '上午' : '下午' }}
           {{ appointment.startsAt.slice(11, 16) }}–{{ appointment.endsAt.slice(11, 16) }}
         </view>
-        <view class="muted">就诊人 {{ appointment.patientName }}</view>
-        <view class="muted">预约号 {{ appointment.id }} · 排班 {{ appointment.slotId }}</view>
-        <view v-if="appointment.status === 'PENDING'" class="ticket">
+        <view class="info">
+          <clinic-icon name="patients" :size="17" color="#647895" />
+          就诊人 {{ appointment.patientName }}
+        </view>
+        <view class="reference">预约号 {{ appointment.id }} · 排班 {{ appointment.slotId }}</view>
+        <view v-if="appointment.status === 'PENDING'" class="ticket pending">
           <view>确认截止（医院时间）</view>
-          <view>{{ appointment.expiresAt.slice(0, 19).replace('T', ' ') }}</view>
+          <view class="subheading">{{ appointment.expiresAt.slice(0, 19).replace('T', ' ') }}</view>
           <template v-if="appointment.timeLeft > 0">
             <view class="muted">已占号，请在截止前确认。剩余 {{ appointment.timeLeft }} 秒</view>
-            <button class="primary" :disabled="busyId !== null" :loading="busyId === appointment.id"
-                    @tap="submitConfirmation(appointment.id)">确认预约</button>
-            <button class="secondary" :disabled="busyId !== null" @tap="confirmCancel(appointment)">取消占号</button>
+            <view class="actions">
+              <button class="outline" :disabled="busyId !== null" @tap="confirmCancel(appointment)">取消占号</button>
+              <button class="primary" :disabled="busyId !== null" :loading="busyId === appointment.id"
+                      @tap="submitConfirmation(appointment.id)">确认预约</button>
+            </view>
           </template>
           <view v-else class="muted">确认时间已到，正在核对释放结果…</view>
         </view>
-        <view v-if="appointment.status === 'EXPIRED'" class="suspension">
+        <view v-if="appointment.status === 'EXPIRED'" class="deadline suspension">
           超时未确认，号源已释放。
-          <button class="primary" @tap="emit('reselect')">重新选号</button>
+          <button class="primary retry" @tap="emit('reselect')">重新选号</button>
         </view>
-        <view v-if="appointment.cancelledBy === 'ADMIN'" class="suspension">
+        <view v-if="appointment.cancelledBy === 'ADMIN'" class="deadline suspension">
           <view>停诊原因：{{ appointment.cancelReason }}</view>
           <view v-if="appointment.cancelledAt" class="muted">取消时间 {{ appointment.cancelledAt.slice(0, 19).replace('T', ' ') }}</view>
-          <button v-if="detailId" class="primary" @tap="emit('reselect')">重新选号</button>
+          <button v-if="detailId" class="primary retry" @tap="emit('reselect')">重新选号</button>
         </view>
         <view v-else-if="detailId && appointment.cancelledBy === 'PATIENT'" class="muted">您已主动取消本次预约。</view>
         <view v-if="detailId && appointment.ended && appointment.status === 'BOOKED'" class="muted">
           {{ attendanceHints[appointment.attendance] || '本场已收诊，暂无到院结论。请刷新查看或联系门诊。' }}
         </view>
-        <view v-if="appointment.queue" class="ticket">
+        <view v-if="appointment.queue" class="ticket" :class="{ pending: appointment.queue.status === 'MISSED' }">
           <view class="summary">
             <text>候诊号 {{ appointment.queue.number }}</text>
             <text>{{ appointment.ended && appointment.status === 'BOOKED' ? '收诊时 · ' : '' }}{{ label(appointment) }}</text>
@@ -54,33 +73,32 @@
           <view v-if="detailId && (!appointment.ended || appointment.status === 'SEEN')" class="muted">
             {{ hints[appointment.queue.status] }}
           </view>
-          <button v-if="detailId && !appointment.ended && appointment.queue.status === 'MISSED'" class="primary"
+          <button v-if="detailId && !appointment.ended && appointment.queue.status === 'MISSED'" class="primary retry"
                   :disabled="busyId !== null" :loading="busyId === appointment.id"
                   @tap="submitArrival(appointment)">重新排队</button>
         </view>
-        <button v-if="!detailId" class="primary" :disabled="busyId !== null" @tap="open(appointment.id)">
-          预约详情
-        </button>
         <template v-if="!appointment.ended && appointment.status === 'BOOKED' && !appointment.queue">
           <view v-if="detailId && !appointment.canCheckIn" class="muted">开诊前可取消预约。开诊后请刷新详情签到。</view>
-          <button v-if="detailId && appointment.canCheckIn" class="primary" :loading="busyId !== null" :disabled="busyId !== null"
+          <button v-if="detailId && appointment.canCheckIn" class="primary retry" :loading="busyId !== null" :disabled="busyId !== null"
                   @tap="submitArrival(appointment)">到院签到</button>
         </template>
-        <button v-if="!appointment.canCheckIn && !appointment.ended && appointment.status === 'BOOKED' && !appointment.queue" class="secondary"
-                :disabled="busyId !== null" :loading="busyId === appointment.id"
-                @tap="confirmCancel(appointment)">
-          取消预约
-        </button>
+        <view v-if="!detailId || canCancel(appointment)" class="actions">
+          <button v-if="canCancel(appointment)" class="outline" :disabled="busyId !== null"
+                  :loading="busyId === appointment.id" @tap="confirmCancel(appointment)">
+            取消预约
+          </button>
+          <button v-if="!detailId" class="secondary" :disabled="busyId !== null" @tap="open(appointment.id)">
+            预约详情
+          </button>
+        </view>
       </view>
     </template>
-    <button class="secondary" :disabled="loading || busyId !== null" @tap="open(detailId)">
-      {{ error ? '重新加载' : detailId ? '刷新详情' : '刷新预约' }}
-    </button>
-    <button v-if="detailId" class="secondary" :disabled="busyId !== null" @tap="open(null)">返回预约列表</button>
+    <button v-if="detailId" class="secondary retry" :disabled="busyId !== null" @tap="open(null)">返回预约列表</button>
   </view>
 </template>
 
 <script setup>
+import ClinicIcon from './ClinicIcon.vue'
 import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { appointmentDetail, cancelAppointment, checkIn, confirmAppointment, listAppointments, requeue } from '../../api'
 import { newRequestId } from '../../requestId'
@@ -105,6 +123,9 @@ const attendanceHints = {
   NO_SHOW: '本场已收诊，未查到签到记录。如有疑问，请联系门诊。',
   REVIEW_REQUIRED: '您已签到，本场已收诊。医生核对后可在这里查看状态。',
   REVIEWED: '医生已核对本次到院记录。如需进一步帮助，请联系门诊。'
+}
+function canCancel(row) {
+  return !row.canCheckIn && !row.ended && row.status === 'BOOKED' && !row.queue
 }
 function summary(row) {
   if (row.cancelledBy === 'ADMIN') return '停诊取消'
@@ -159,6 +180,7 @@ function display(result) {
 
 function open(id) {
   if (busyId.value !== null) return
+  if (detailId.value !== id) uni.pageScrollTo({ scrollTop: 0, duration: 0 })
   detailId.value = id
   actionError.value = notice.value = ''
   refresh()
@@ -285,20 +307,24 @@ async function submitCancellation(id) {
 </script>
 
 <style scoped>
-.card { padding: 32rpx; border: 1px solid #dce8e2; border-radius: 20rpx; background: #fff; }
-.heading { margin-bottom: 22rpx; font-size: 33rpx; font-weight: 700; }
-.appointment { padding: 18rpx 0; }
-.appointment + .appointment { border-top: 1px solid #dce8e2; }
-.summary { display: flex; justify-content: space-between; gap: 16rpx; }
-.doctor, .status { font-weight: 700; }
-.status { color: #0e6a59; font-size: 26rpx; }
-.muted { color: #526962; font-size: 27rpx; margin-top: 8rpx; }
-.error { color: #a32626; font-size: 27rpx; }
-.suspension { margin-top: 16rpx; padding: 20rpx; border-radius: 12rpx; background: #fff5e8; color: #834519;
-  font-size: 28rpx; white-space: pre-wrap; overflow-wrap: anywhere; }
-button { margin: 18rpx 0 0; border-radius: 12rpx; padding: 0 20rpx; font-size: 25rpx; }
-button::after { border: 0; }
-.ticket { margin-top: 16rpx; padding: 20rpx; border-radius: 12rpx; background: #edf5f0; color: #135b4e; font-weight: 600; }
-.primary { background: #0e6a59; color: #fff; }
-.secondary { background: #edf5f0; color: #135b4e; }
+.connection { display: flex; align-items: center; gap: 7px; margin: -10px 0 16px; font-size: 12px; }
+.connection::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #e39b34; }
+.connected::before { background: #10b193; }
+.appointment .muted { margin-top: 6px; }
+.reference { padding-top: 12px; border-top: 1px dashed #d9e2f1; }
+.suspension { white-space: pre-wrap; }
+.ticket {
+  margin-top: 16px;
+  padding: 16px;
+  color: #2157cd;
+  background: #eff5ff;
+  border-radius: 13px;
+}
+.ticket .summary { margin-bottom: 0; }
+.ticket .muted { color: #506687; }
+.pending { color: #a3530c; background: #fff5e5; }
+@media (max-width: 370px) {
+  .ticket { padding: 12px; }
+  .ticket .actions button { padding: 8px 5px; }
+}
 </style>

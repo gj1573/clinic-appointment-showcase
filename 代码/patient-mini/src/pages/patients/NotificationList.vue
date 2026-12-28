@@ -1,24 +1,43 @@
 <template>
-  <view class="card">
-    <view class="heading">站内信</view>
-    <view v-if="loading" class="muted">正在查询站内信…</view>
+  <view>
+    <view class="section-head">
+      <view class="heading">站内信</view>
+      <button class="refresh" :disabled="loading" @tap="refresh">
+        <clinic-icon name="refresh" :size="16" />
+        {{ error ? '重新加载' : '刷新站内信' }}
+      </button>
+    </view>
+    <view v-if="loading" class="card empty">正在查询站内信…</view>
     <view v-else-if="error" class="error" role="alert">{{ error }}</view>
-    <view v-else-if="!letters.length" class="muted">暂无站内信。</view>
+    <view v-else-if="!letters.length" class="card empty">
+      <view class="symbol"><clinic-icon name="inbox" :size="32" /></view>
+      暂无站内信。
+    </view>
     <template v-else>
-      <view v-for="letter in letters" :key="letter.id" class="letter">
-        <view class="subject" :class="{ reminder: letter.event === 'VISIT_REMINDER' }">
-          {{ subjects[letter.event] }} · 预约号 {{ letter.appointmentId }}
+      <view v-for="letter in letters" :key="letter.id" class="card letter">
+        <view class="subject">
+          <view class="symbol" :class="{ suspended: letter.event === 'SLOT_SUSPENDED' }">
+            <clinic-icon name="bell" :color="letter.event === 'SLOT_SUSPENDED' ? '#b76518' : '#3064ed'" :size="22" />
+          </view>
+          <view>
+            <view class="subheading">{{ subjects[letter.event] }} · 预约号 {{ letter.appointmentId }}</view>
+            <view class="muted">{{ letter.sentAt.slice(0, 19).replace('T', ' ') }}</view>
+          </view>
         </view>
-        <view class="muted">{{ letter.sentAt.slice(0, 19).replace('T', ' ') }}</view>
         <view class="body">{{ letter.content }}</view>
-        <button @tap="emit('open', letter.appointmentId)">{{ actions[letter.event] }}</button>
+        <view class="actions">
+          <button class="secondary" @tap="emit('open', letter.appointmentId)">
+            {{ actions[letter.event] }}
+            <clinic-icon name="right" :size="15" />
+          </button>
+        </view>
       </view>
     </template>
-    <button class="refresh" :disabled="loading" @tap="refresh">{{ error ? '重新加载' : '刷新站内信' }}</button>
   </view>
 </template>
 
 <script setup>
+import ClinicIcon from './ClinicIcon.vue'
 import { onMounted, onUnmounted, ref } from 'vue'
 import { listNotifications } from '../../api'
 
@@ -51,16 +70,14 @@ async function refresh() {
 </script>
 
 <style scoped>
-.card { padding: 32rpx; border: 1px solid #dce8e2; border-radius: 20rpx; background: #fff; font-size: 28rpx; }
-.heading { font-size: 33rpx; font-weight: 700; margin-bottom: 20rpx; }
-.letter { padding: 16rpx 0 24rpx; }
-.letter + .letter { border-top: 1px solid #dce8e2; }
-.subject { color: #834519; font-weight: 700; }
-.reminder { color: #0e6a59; }
-.body { margin-top: 16rpx; white-space: pre-wrap; overflow-wrap: anywhere; }
-.muted { color: #526962; font-size: 26rpx; margin-top: 8rpx; }
-.error { color: #a32626; }
-button { margin: 18rpx 0 0; border-radius: 12rpx; font-size: 25rpx; background: #0e6a59; color: #fff; }
-button::after { border: 0; }
-.refresh { background: #edf5f0; color: #135b4e; }
+.subject { display: flex; align-items: center; gap: 12px; }
+.suspended { background: #fff3e2; }
+.body {
+  margin-top: 15px;
+  padding-top: 15px;
+  border-top: 1px solid #edf1f7;
+  white-space: pre-wrap;
+  color: #425877;
+  line-height: 1.8;
+}
 </style>

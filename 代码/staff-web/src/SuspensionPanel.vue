@@ -1,49 +1,66 @@
 <template>
-  <section class="detail" aria-labelledby="detail-title">
+  <dialog class="detail" ref="drawer" aria-labelledby="detail-title" @cancel.prevent="close">
     <div class="actions">
-      <h3 id="detail-title">{{ slot.doctorName }} · {{ slot.date }} {{ slot.startsAt.slice(11, 16) }}</h3>
-      <el-button size="small" :disabled="busy" @click="run('load')">刷新详情</el-button>
-      <el-button size="small" :disabled="busy" @click="$emit('close')">收起</el-button>
+      <h2 id="detail-title">排班详情</h2>
+      <el-button size="small" :disabled="busy" @click="run('load')"><clinic-icon name="refresh" />刷新详情</el-button>
+      <button class="dismiss" :disabled="busy" @click="close" aria-label="收起"><clinic-icon name="close" />收起</button>
     </div>
-    <p v-if="busy" role="status">正在处理，请稍候…</p>
-    <p v-if="error" role="alert" class="error">{{ error }}</p>
-    <p v-if="message" role="status">{{ message }}</p>
-    <template v-if="summary && !busy">
-      <p v-if="counts" class="wait-counts">
-        <strong>挂号候补</strong> · 等待 {{ counts.waiting }} 人 · 已预留 {{ counts.offered }} 人
-        <span v-if="!counts.waiting && !counts.offered">（暂无有效候补）</span>
-      </p>
-      <p v-else class="error" role="alert">候补人数加载失败，请刷新详情重试。</p>
-      <template v-if="summary.status === 'SUSPENDED'">
-        <p><strong>已停诊</strong> · {{ summary.suspendedAt.slice(0, 19).replace('T', ' ') }} · 管理员 {{ summary.suspendedBy }}</p>
-        <p class="reason">停诊原因：{{ summary.reason }}</p>
-        <p>实际影响 {{ summary.affected }} 人 · 已取消 {{ summary.cancelled }} 笔</p>
-        <p v-if="!summary.cancelled">本场没有需要通知的预约。</p>
-        <p v-else>已送达 {{ summary.sent }} · 待发 {{ summary.pending }} · 失败待重试 {{ summary.failed }}</p>
-        <template v-if="summary.failed">
-          <p class="error">{{ summary.failureReason }}</p>
-          <el-button size="small" @click="run('retry')">重试失败通知</el-button>
-        </template>
+
+    <div class="detail-body">
+      <div class="slot-info">
+        <h3>{{ slot.doctorName }} · {{ slot.departmentName }}</h3>
+        <div>{{ slot.date }}　{{ slot.startsAt.slice(11, 16) }}–{{ slot.endsAt.slice(11, 16) }}　排班 {{ slot.id }}</div>
+      </div>
+      <p v-if="busy" class="feedback" role="status">正在处理，请稍候…</p>
+      <p v-if="error" role="alert" class="feedback error">{{ error }}</p>
+      <p v-if="message" class="feedback success" role="status">{{ message }}</p>
+      <template v-if="summary && !busy">
+        <section>
+          <h3 class="section-heading"><clinic-icon name="people" />挂号候补</h3>
+          <p v-if="counts" class="wait-counts">
+            等待 {{ counts.waiting }} 人 · 已预留 {{ counts.offered }} 人
+            <span v-if="!counts.waiting && !counts.offered" class="muted">（暂无有效候补）</span>
+          </p>
+          <p v-else class="error" role="alert">候补人数加载失败，请刷新详情重试。</p>
+        </section>
+
+        <reminder-panel :slot-id="slot.id" :token="token" @expired="$emit('expired', $event)" />
+
+        <section>
+          <h3 class="section-heading"><clinic-icon name="alert" />停诊管理</h3>
+          <template v-if="summary.status === 'SUSPENDED'">
+            <p><strong class="badge red">已停诊</strong>　{{ summary.suspendedAt.slice(0, 19).replace('T', ' ') }} · 管理员 {{ summary.suspendedBy }}</p>
+            <p class="reason">停诊原因：{{ summary.reason }}</p>
+            <p>实际影响 {{ summary.affected }} 人 · 已取消 {{ summary.cancelled }} 笔</p>
+            <p v-if="!summary.cancelled">本场没有需要通知的预约。</p>
+            <p v-else>已送达 {{ summary.sent }} · 待发 {{ summary.pending }} · 失败待重试 {{ summary.failed }}</p>
+            <template v-if="summary.failed">
+              <p class="error">{{ summary.failureReason }}</p>
+              <el-button size="small" @click="run('retry')">重试失败通知</el-button>
+            </template>
+          </template>
+          <p v-else-if="!summary.canSuspend">本场已开始或已收诊，无法整场停诊。</p>
+          <template v-else>
+            <p>预计影响 {{ summary.affected }} 人，其中 {{ summary.unconfirmed }} 人待确认。</p>
+            <p class="muted">停诊将终止本场候补，取消并通知已预约和仍在确认期内的患者，包括预览后新增的预约。超时占号只释放，不发送停诊通知。</p>
+            <label>停诊原因（将发送给患者）
+              <textarea v-model="reason" rows="3" maxlength="500" placeholder="请填写停诊原因" :disabled="confirming" />
+            </label>
+            <el-button v-if="!confirming" type="danger" :disabled="!reason.trim()" @click="confirming = true">
+              整场停诊
+            </el-button>
+            <template v-else>
+              <p role="alert" class="error">确认取消 {{ slot.doctorName }} 本场有效预约并通知患者？停诊后无法重新放号。</p>
+              <div class="section-heading">
+                <el-button @click="confirming = false">返回修改</el-button>
+                <el-button type="danger" @click="run('suspend')">确认停诊</el-button>
+              </div>
+            </template>
+          </template>
+        </section>
       </template>
-      <p v-else-if="!summary.canSuspend">本场已开始或已收诊，无法整场停诊。</p>
-      <template v-else>
-        <p>预计影响 {{ summary.affected }} 人，其中 {{ summary.unconfirmed }} 人待确认。</p>
-        <p>停诊将终止本场候补，取消并通知已预约和仍在确认期内的患者，包括预览后新增的预约。超时占号只释放，不发送停诊通知。</p>
-        <label>停诊原因（将发送给患者）
-          <textarea v-model="reason" rows="3" maxlength="500" :disabled="confirming" />
-        </label>
-        <el-button v-if="!confirming" type="danger" :disabled="!reason.trim()" @click="confirming = true">
-          整场停诊
-        </el-button>
-        <div v-else>
-          <p role="alert" class="error">确认取消 {{ slot.doctorName }} 本场有效预约并通知患者？停诊后无法重新放号。</p>
-          <el-button @click="confirming = false">返回修改</el-button>
-          <el-button type="danger" @click="run('suspend')">确认停诊</el-button>
-        </div>
-      </template>
-      <reminder-panel :slot-id="slot.id" :token="token" @expired="$emit('expired', $event)" />
-    </template>
-  </section>
+    </div>
+  </dialog>
 </template>
 
 <script>
@@ -56,8 +73,15 @@ export default {
   data() {
     return { summary: null, counts: null, busy: false, error: '', reason: '', confirming: false, message: '' }
   },
-  mounted() { this.run('load') },
+  mounted() {
+    this.$refs.drawer.showModal()
+    this.run('load')
+  },
+  beforeDestroy() { this.$refs.drawer.close() },
   methods: {
+    close() {
+      if (!this.busy) this.$emit('close')
+    },
     async run(action) {
       if (this.busy) return
       this.busy = true
@@ -92,10 +116,39 @@ export default {
 </script>
 
 <style scoped>
-.detail { margin-top: 20px; padding: 16px; background: #f3f8f5; border-left: 4px solid #297462; }
-.actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-h3 { margin: 0 auto 0 0; }
-.reason { white-space: pre-wrap; overflow-wrap: anywhere; }
-textarea { display: block; margin: 8px 0 12px; width: 100%; max-width: 600px; border: 1px solid #b8cbc2;
-  border-radius: 4px; padding: 8px; font: inherit; resize: vertical; }
+.detail {
+  position: fixed;
+  inset: 0 0 0 auto;
+  width: min(660px, 100vw);
+  max-width: 100vw;
+  height: 100%;
+  max-height: 100%;
+  margin: 0;
+  background: white;
+  padding: 0;
+  border: 0;
+  color: var(--ink);
+  box-shadow: -15px 0 54px #17294e22;
+  overscroll-behavior: contain;
+  animation: slide-in .2s ease-out;
+}
+.detail::backdrop { background: #10244966; }
+@keyframes slide-in { from { transform: translateX(24px); opacity: .4; } }
+.actions { position: sticky; top: 0; background: #fff; padding: 18px 26px; border-bottom: 1px solid var(--border); z-index: 1; }
+h2 { margin-right: auto; }
+.dismiss { display: flex; align-items: center; gap: 4px; color: var(--muted); }
+.dismiss:hover { color: var(--blue); }
+.detail-body { padding: 24px 26px; }
+.slot-info { background: linear-gradient(110deg, #e9f0ff, #f2f9ff); color: #3f5e91; padding: 18px; border-radius: 12px; }
+.slot-info h3 { margin-bottom: 4px; color: var(--ink); font-size: 19px; }
+section { padding: 21px 0; line-height: 1.75; }
+section + section { border-top: 1px solid var(--border); }
+p, label { display: block; margin: 10px 0; overflow-wrap: anywhere; }
+p:last-child { margin-bottom: 0; }
+.reason { white-space: pre-wrap; }
+.detail textarea { display: block; margin: 8px 0 12px; height: auto; padding: 8px 12px; resize: vertical; }
+@media (max-width: 520px) {
+  .actions, .detail-body { padding: 16px; }
+  .slot-info { font-size: 13px; padding: 13px; }
+}
 </style>

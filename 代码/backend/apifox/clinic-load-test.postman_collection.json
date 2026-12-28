@@ -1,0 +1,820 @@
+{
+  "info": {
+    "name": "门诊预约 · 接口调试与压测",
+    "description": "默认使用本机 Java 后端 http://127.0.0.1:8091。导入后选择同名环境，先发送后端就绪，再发送患者演示登录。压测场景只添加需要测的只读请求，登录在运行前单独发送。发布排班、创建就诊人和挂号会写入数据库，使用隔离演示库。文件不预置账号口令和令牌。",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://127.0.0.1:8091",
+      "type": "string",
+      "description": "本机 Java API 地址。"
+    },
+    {
+      "key": "demoAccount",
+      "value": "demo-a",
+      "type": "string",
+      "description": "本地患者演示账号，可填 demo-a 或 demo-b。"
+    },
+    {
+      "key": "patientToken",
+      "value": "",
+      "type": "string",
+      "description": "患者演示登录后由后置脚本保存到当前环境本地值。"
+    },
+    {
+      "key": "staffUser",
+      "value": "admin",
+      "type": "string",
+      "description": "本地管理员工号。"
+    },
+    {
+      "key": "staffPassword",
+      "value": "",
+      "type": "string",
+      "description": "在当前环境本地值中填写现有演示口令。"
+    },
+    {
+      "key": "staffToken",
+      "value": "",
+      "type": "string",
+      "description": "管理员登录后由后置脚本保存到当前环境本地值。"
+    },
+    {
+      "key": "departmentId",
+      "value": "1",
+      "type": "string",
+      "description": "发布排班的科室编号。可先通过查询科室获取。"
+    },
+    {
+      "key": "serviceDate",
+      "value": "",
+      "type": "string",
+      "description": "填写已发布排班的日期，格式为 YYYY-MM-DD。留空时按上海时区使用明天。"
+    },
+    {
+      "key": "queryDate",
+      "value": "",
+      "type": "string",
+      "description": "临时变量。查询排班的前置脚本根据 serviceDate 计算。"
+    },
+    {
+      "key": "doctorId",
+      "value": "0",
+      "type": "string",
+      "description": "测试医生编号，来自管理员查询医生。"
+    },
+    {
+      "key": "patientId",
+      "value": "0",
+      "type": "string",
+      "description": "就诊人编号，必须归属于当前患者账号。"
+    },
+    {
+      "key": "slotId",
+      "value": "0",
+      "type": "string",
+      "description": "测试排班编号，来自患者查询排班或管理员发布排班。"
+    },
+    {
+      "key": "requestId",
+      "value": "",
+      "type": "string",
+      "description": "挂号用 UUID。重试同一笔业务时保留，新的业务请求使用新值。"
+    }
+  ],
+  "item": [
+    {
+      "name": "连通与登录",
+      "description": "先运行就绪检查，再运行患者演示登录。管理员登录仅用于准备测试排班。",
+      "item": [
+        {
+          "name": "后端就绪",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('后端已就绪', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/ready",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "ready"
+              ]
+            },
+            "description": "正常返回 HTTP 200，响应体为空。"
+          },
+          "response": []
+        },
+        {
+          "name": "患者演示登录",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 且业务成功', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().code).to.eql(1);",
+                  "});",
+                  "const payload = pm.response.json();",
+                  "if (pm.response.code === 200 && payload.code === 1 && payload.data && payload.data.token != null) {",
+                  "  pm.environment.set('patientToken', String(payload.data.token));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"demoAccount\": \"{{demoAccount}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/user/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "user",
+                "login"
+              ]
+            },
+            "description": "要求后端已启用演示登录。成功后将 data.token 保存至所选环境的 patientToken 本地值。若未导入后置脚本，可手动填写该变量。"
+          },
+          "response": []
+        },
+        {
+          "name": "管理员登录",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const password = pm.environment.get('staffPassword');",
+                  "if (password) {",
+                  "  const body = JSON.parse(pm.request.body.raw);",
+                  "  body.password = password;",
+                  "  pm.request.body.update(JSON.stringify(body));",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 且业务成功', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().code).to.eql(1);",
+                  "});",
+                  "const payload = pm.response.json();",
+                  "if (pm.response.code === 200 && payload.code === 1 && payload.data && payload.data.token != null) {",
+                  "  pm.environment.set('staffToken', String(payload.data.token));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"{{staffUser}}\",\n  \"password\": \"{{staffPassword}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/staff/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "staff",
+                "login"
+              ]
+            },
+            "description": "在所选环境的 staffPassword 本地值填写演示口令。成功后将 data.token 保存至 staffToken 本地值。"
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "只读接口",
+      "description": "第一次压测只把「患者查询排班」加入 Apifox 的场景用例。使用一个有未来排班的日期，先运行一次功能测试。",
+      "item": [
+        {
+          "name": "患者查询科室",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 且业务成功', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().code).to.eql(1);",
+                  "});",
+                  "pm.test('data 为列表', function () {",
+                  "  pm.expect(pm.response.json().data).to.be.an('array');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{patientToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/user/departments",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "user",
+                "departments"
+              ]
+            },
+            "description": "返回科室及编号，填入 departmentId。"
+          },
+          "response": []
+        },
+        {
+          "name": "患者查询排班",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const configuredDate = pm.environment.get('serviceDate') || pm.variables.replaceIn('{{serviceDate}}');",
+                  "const date = /^\\d{4}-\\d{2}-\\d{2}$/.test(configuredDate)",
+                  "  ? configuredDate",
+                  "  : new Date(Date.now() + 32 * 60 * 60 * 1000).toISOString().slice(0, 10);",
+                  "pm.variables.set('queryDate', date);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 且业务成功', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().code).to.eql(1);",
+                  "});",
+                  "pm.test('data 为列表', function () {",
+                  "  pm.expect(pm.response.json().data).to.be.an('array');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{patientToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/user/slots?departmentId={{departmentId}}&date={{queryDate}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "user",
+                "slots"
+              ],
+              "query": [
+                {
+                  "key": "departmentId",
+                  "value": "{{departmentId}}"
+                },
+                {
+                  "key": "date",
+                  "value": "{{queryDate}}"
+                }
+              ]
+            },
+            "description": "按 departmentId 和 serviceDate 查询。测试前确认返回待测排班。空数组是正常响应，但说明当日没有可预约时段。"
+          },
+          "response": []
+        },
+        {
+          "name": "患者查询就诊人",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 且业务成功', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().code).to.eql(1);",
+                  "});",
+                  "pm.test('data 为列表', function () {",
+                  "  pm.expect(pm.response.json().data).to.be.an('array');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{patientToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/user/patients",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "user",
+                "patients"
+              ]
+            },
+            "description": "返回当前患者账号的就诊人和编号。"
+          },
+          "response": []
+        },
+        {
+          "name": "患者查询预约",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 且业务成功', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().code).to.eql(1);",
+                  "});",
+                  "pm.test('data 为列表', function () {",
+                  "  pm.expect(pm.response.json().data).to.be.an('array');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{patientToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/user/appointments",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "user",
+                "appointments"
+              ]
+            },
+            "description": "查询当前账号的预约列表。"
+          },
+          "response": []
+        },
+        {
+          "name": "管理员查询医生",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 且业务成功', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().code).to.eql(1);",
+                  "});",
+                  "pm.test('data 为列表', function () {",
+                  "  pm.expect(pm.response.json().data).to.be.an('array');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staffToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/admin/doctors",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "doctors"
+              ]
+            },
+            "description": "使用 staffToken 查询医生编号和科室。"
+          },
+          "response": []
+        },
+        {
+          "name": "管理员查询排班",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const configuredDate = pm.environment.get('serviceDate') || pm.variables.replaceIn('{{serviceDate}}');",
+                  "const date = /^\\d{4}-\\d{2}-\\d{2}$/.test(configuredDate)",
+                  "  ? configuredDate",
+                  "  : new Date(Date.now() + 32 * 60 * 60 * 1000).toISOString().slice(0, 10);",
+                  "pm.variables.set('queryDate', date);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 且业务成功', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().code).to.eql(1);",
+                  "});",
+                  "pm.test('data 为列表', function () {",
+                  "  pm.expect(pm.response.json().data).to.be.an('array');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staffToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/admin/slots?date={{queryDate}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "slots"
+              ],
+              "query": [
+                {
+                  "key": "date",
+                  "value": "{{queryDate}}"
+                }
+              ]
+            },
+            "description": "按 serviceDate 查看排班容量和余号。"
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "隔离库写入用例",
+      "description": "这些请求会创建档案、发布排班或占用号源。按需单条执行。抢号用例只关联挂号请求，登录和测试数据预先准备。",
+      "item": [
+        {
+          "name": "添加演示就诊人",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 且业务成功', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().code).to.eql(1);",
+                  "});",
+                  "const payload = pm.response.json();",
+                  "if (pm.response.code === 200 && payload.code === 1 && payload.data && payload.data.id != null) {",
+                  "  pm.environment.set('patientId', String(payload.data.id));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{patientToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"displayName\": \"压测就诊人01\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/user/patients",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "user",
+                "patients"
+              ]
+            },
+            "description": "把昵称改为虚构的测试就诊人。成功后将就诊人编号写入当前环境的 patientId 本地值。"
+          },
+          "response": []
+        },
+        {
+          "name": "发布测试排班",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const configuredDate = pm.environment.get('serviceDate') || pm.variables.replaceIn('{{serviceDate}}');",
+                  "const date = /^\\d{4}-\\d{2}-\\d{2}$/.test(configuredDate)",
+                  "  ? configuredDate",
+                  "  : new Date(Date.now() + 32 * 60 * 60 * 1000).toISOString().slice(0, 10);",
+                  "const body = JSON.parse(pm.request.body.raw);",
+                  "const doctorId = pm.environment.get('doctorId') || pm.variables.replaceIn('{{doctorId}}');",
+                  "if (!body.doctorId && /^[1-9]\\d*$/.test(String(doctorId))) {",
+                  "  body.doctorId = Number(doctorId);",
+                  "}",
+                  "if (!body.date) {",
+                  "  body.date = date;",
+                  "}",
+                  "pm.request.body.update(JSON.stringify(body));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 且业务成功', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().code).to.eql(1);",
+                  "});",
+                  "const payload = pm.response.json();",
+                  "if (pm.response.code === 200 && payload.code === 1 && payload.data && payload.data.id != null) {",
+                  "  pm.environment.set('slotId', String(payload.data.id));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staffToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"doctorId\": 0,\n  \"date\": \"\",\n  \"period\": \"AM\",\n  \"capacity\": 1\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/admin/slots",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "slots"
+              ]
+            },
+            "description": "设置 doctorId、未来日期和时段。默认容量为 1，适合测试抢最后一个号。成功后将排班编号写入当前环境的 slotId 本地值。"
+          },
+          "response": []
+        },
+        {
+          "name": "挂号抢占",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = JSON.parse(pm.request.body.raw);",
+                  "const read = function (key) {",
+                  "  if (pm.iterationData && pm.iterationData.has(key)) {",
+                  "    return pm.iterationData.get(key);",
+                  "  }",
+                  "  return pm.environment.get(key) || pm.variables.replaceIn('{{' + key + '}}');",
+                  "};",
+                  "for (const key of ['patientId', 'slotId']) {",
+                  "  const value = read(key);",
+                  "  if (!body[key] && /^[1-9]\\d*$/.test(String(value))) {",
+                  "    body[key] = Number(value);",
+                  "  }",
+                  "}",
+                  "if (!body.requestId) {",
+                  "  const configuredId = read('requestId');",
+                  "  if (/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(String(configuredId))) {",
+                  "    body.requestId = configuredId;",
+                  "  }",
+                  "}",
+                  "pm.request.body.update(JSON.stringify(body));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('挂号成功或发生业务冲突', function () {",
+                  "  const code = pm.response.code;",
+                  "  pm.expect([200, 409]).to.include(code);",
+                  "  pm.expect(pm.response.json().code).to.eql(code === 200 ? 1 : 0);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{patientToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"patientId\": 0,\n  \"slotId\": 0,\n  \"requestId\": \"\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/user/appointments",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "user",
+                "appointments"
+              ]
+            },
+            "description": "关闭 Redis 准入时，抢最后一号预期有一个 HTTP 200、其余 HTTP 409。20 路一次性严格核验使用项目 C2 脚本。Apifox 性能模式会循环执行。可为该场景导入 patientId、requestId 两列数据，每行使用当前患者账号下不同的就诊人和 UUID，所有人使用相同的环境变量 slotId。"
+          },
+          "response": []
+        }
+      ]
+    }
+  ]
+}

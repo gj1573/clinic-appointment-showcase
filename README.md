@@ -10,7 +10,15 @@
 
 **Java 17 · Spring Boot 2.7 · MyBatis · MySQL 8 · Redis · WebSocket**　｜　uni-app / Vue 3 · Vue 2 / Element UI
 
-[架构与数据模型](资料/系统架构.md) · [五个技术问题](资料/核心技术设计.md) · [运行项目](代码/运行说明.md) · [三分钟演示](代码/演示与验证.md#三分钟演示提纲) · [回归记录](资料/回归验证.md)
+[架构与数据模型](资料/系统架构.md) · [五个技术问题](资料/核心技术设计.md) · [运行项目](#本地运行) · [新版界面](#新版界面) · [Apifox 集合](代码/backend/apifox/clinic-load-test.postman_collection.json) · [三分钟演示](代码/演示与验证.md#三分钟演示提纲) · [回归记录](资料/回归验证.md)
+
+## 新版界面
+
+管理员按日查看号源统计，支持医生或科室搜索、时段筛选和排班详情侧栏。医生可同时查看预约名单和到院队列。患者端提供七日选期、移动端底部导航，以及占号确认和候诊状态提示。
+
+![新版管理员排班工作台](资料/截图/双端改版/排班管理.png)
+
+[员工登录](资料/截图/双端改版/员工登录.png) · [医生接诊](资料/截图/双端改版/医生接诊.png) · [提醒详情](资料/截图/双端改版/提醒详情.png) · [患者登录](资料/截图/双端改版/患者登录.png) · [患者查号](资料/截图/双端改版/患者查号.png) · [预约详情](资料/截图/双端改版/预约详情.png) · [候补记录](资料/截图/双端改版/候补记录.png)
 
 ## 从挂号到接诊
 
@@ -96,10 +104,32 @@ cd clinic-appointment-showcase
 
 **Compose 快速体验**　管理员 `admin` 给林医生发布明天上午的 1 个号。患者 A 预约并确认，患者 B 用独立会话登记候补。A 取消后，B 从站内信打开预留并确认。医生 `doctor-a` 刷新名单，核对就诊人。详见[双账号演示](代码/演示与验证.md#候补挂号)。
 
+### IDEA 启动后的前端命令
+
+在 IDEA 按本机运行说明配置并启动后端。访问 [就绪检查](http://127.0.0.1:8091/ready)，返回 HTTP 200 后，从仓库根目录分别启动两个前端。首次运行先安装依赖。
+
+```powershell
+# 终端一 · 员工工作台
+npm.cmd --prefix 代码/staff-web ci
+npm.cmd --prefix 代码/staff-web run dev
+```
+
+```powershell
+# 终端二 · 患者 H5
+npm.cmd --prefix 代码/patient-mini ci
+npm.cmd --prefix 代码/patient-mini run dev:h5
+```
+
+### Apifox 调试与压测
+
+选择 Apifox 的 **Postman** 导入入口，载入集合。默认连接本机 8091。先运行患者演示登录，把环境变量 `serviceDate` 填成有排班的日期，再将「患者查询排班」加入只读压测场景。验证抢最后一个号时，用隔离 MySQL 的 C2 用例核对响应和余号。 [Postman 集合](代码/backend/apifox/clinic-load-test.postman_collection.json) · [验收用例](资料/验收用例.md)
+
 ## 源码与验证
 
 - [Java 后端](代码/backend) · [患者端](代码/patient-mini) · [员工工作台](代码/staff-web) · [接口文档](资料/接口文档.md) · [数据库 ER 图](资料/业务与数据.md#数据关系)
 - [分组 CI](.github/workflows/ci.yml) 覆盖七组 MySQL 用例和两个前端构建。[整套回归](.github/workflows/regression.yml) 另测旧库升级、并发与重启、浏览器交互和微信产物模拟。[复跑命令](代码/演示与验证.md#整套回归)
 - WebSocket 只在单实例内分发。微信小程序已构建并模拟连接，开发者工具、真实微信登录和真机交互尚未验证。[验证边界](资料/系统架构.md#运行边界)
+
+- [新版界面的双端联调 SQL 摘要](资料/截图/双端改版/K2.tsv)记录了开发仓中签到、过号重排、重启后叫号、完成接诊和停诊补发的联调结果。截图和 SQL 均使用虚构数据。
 
 [反馈问题](https://github.com/gj1573/clinic-appointment-showcase/issues/new/choose) · [贡献指南](CONTRIBUTING.md) · [安全报告](SECURITY.md) · [MIT License](LICENSE) © 2026 gj1573

@@ -1,100 +1,64 @@
 <template>
-  <view class="content">
-    <view v-if="!token" class="card">
-      <view class="title">患者登录</view>
-      <!-- #ifdef MP-WEIXIN -->
-      <button class="primary" :loading="pendingLogin === 'wechat'" :disabled="!!pendingLogin" @tap="signIn()">
-        微信登录
-      </button>
-      <!-- #endif -->
-      <view v-if="demoEnabled">
-        <view class="label">选择演示账号</view>
-        <view class="demo-actions">
-          <button class="secondary" :loading="pendingLogin === 'demo-a'" :disabled="!!pendingLogin" @tap="signIn('demo-a')">
+  <view v-if="!token" class="welcome">
+    <view class="login-layout">
+      <view class="cover">
+        <image class="hospital" src="/static/hospital.jpg" mode="aspectFill" aria-hidden="true" />
+      </view>
+      <view class="login-panel">
+        <view class="brand"><image src="/static/brand.png" class="brand-icon" />门诊预约</view>
+        <view class="title">患者登录</view>
+        <view class="intro">登录后可预约挂号、到院签到，查看候诊进度。</view>
+        <!-- #ifdef MP-WEIXIN -->
+        <button class="primary wechat" :loading="pendingLogin === 'wechat'" :disabled="!!pendingLogin" @tap="signIn()">
+          微信登录
+        </button>
+        <!-- #endif -->
+        <view v-if="demoEnabled" class="demo-actions">
+          <view class="demo-label">选择演示账号</view>
+          <button class="account" :loading="pendingLogin === 'demo-a'" :disabled="!!pendingLogin" @tap="signIn('demo-a')">
+            <image class="avatar" src="/static/profile-a.svg" aria-hidden="true" />
             患者 A
+            <view class="next"><clinic-icon name="right" :size="18" /></view>
           </button>
-          <button class="secondary" :loading="pendingLogin === 'demo-b'" :disabled="!!pendingLogin" @tap="signIn('demo-b')">
+          <button class="account alternate" :loading="pendingLogin === 'demo-b'" :disabled="!!pendingLogin" @tap="signIn('demo-b')">
+            <image class="avatar" src="/static/profile-b.svg" aria-hidden="true" />
             患者 B
+            <view class="next"><clinic-icon name="right" :size="18" color="#0c9484" /></view>
+          </button>
+          <view class="privacy">
+            <clinic-icon name="shield" color="#758ba8" :size="16" />
+            演示账号仅供体验，请勿填写真实个人信息
+          </view>
+        </view>
+        <!-- #ifdef H5 -->
+        <view v-else class="wechat-guide">
+          <clinic-icon name="shield" :size="24" />
+          请在微信小程序中登录。
+        </view>
+        <!-- #endif -->
+        <view v-if="error" class="error" role="alert">{{ error }}</view>
+      </view>
+    </view>
+  </view>
+  <view v-else>
+    <view class="site-header">
+      <view class="toolbar">
+        <view class="brand"><image src="/static/brand.png" class="brand-icon" />门诊预约</view>
+        <view v-if="section !== 'confirm' && !addingForBooking" class="section-tabs">
+          <button v-for="tab in tabs" :key="tab.id" class="nav-item" hover-class="none" :class="{ 'tab-active': section === tab.id }"
+                  :aria-selected="section === tab.id" @tap="switchTab(tab.id)">
+            <clinic-icon :name="tab.id" :size="21" :color="section === tab.id ? '#3064ed' : '#647895'" />
+            {{ tab.title }}
           </button>
         </view>
+        <button class="logout" :disabled="submitting" @tap="signOut()">
+          <clinic-icon name="logout" color="#647895" :size="17" />退出登录
+        </button>
       </view>
-      <!-- #ifdef H5 -->
-      <view v-if="!demoEnabled" class="muted">请在微信小程序中登录。</view>
-      <!-- #endif -->
-      <view v-if="error" class="error">{{ error }}</view>
     </view>
-
-    <view v-else>
-      <view class="toolbar">
-        <view class="title">门诊预约</view>
-        <button class="secondary small" :disabled="submitting" @tap="signOut()">退出登录</button>
-      </view>
-
-      <view v-if="section !== 'confirm' && !addingForBooking" class="section-tabs">
-        <button class="small" :class="section === 'slots' ? 'tab-active' : 'secondary'" @tap="showSlots()">
-          排班查询
-        </button>
-        <button class="small" :class="section === 'appointments' ? 'tab-active' : 'secondary'" @tap="showAppointments()">
-          我的预约
-        </button>
-        <button class="small" :class="section === 'waitlist' ? 'tab-active' : 'secondary'" @tap="section = 'waitlist'">
-          我的候补
-        </button>
-        <button class="small" :class="section === 'inbox' ? 'tab-active' : 'secondary'" @tap="section = 'inbox'">
-          站内信
-        </button>
-        <button class="small" :class="section === 'patients' ? 'tab-active' : 'secondary'" @tap="section = 'patients'">
-          我的就诊人
-        </button>
-      </view>
-
-      <view v-show="section === 'slots'">
-        <view v-if="slotNotice" class="card error" role="alert">{{ slotNotice }}</view>
-        <slot-search :token="token" :visible="section === 'slots'" :resume="resume" @expired="signOut" @select="selectSlot" @open="showAppointments" />
-      </view>
-      <waitlist-list v-if="section === 'waitlist'" :token="token" :resume="resume" @expired="signOut" @open="showAppointments" />
-      <notification-list v-if="section === 'inbox'" :token="token" @expired="signOut" @open="showAppointments" />
-      <template v-if="section === 'appointments'">
-        <view v-if="bookingNotice" class="card success" role="status">{{ bookingNotice }}</view>
-        <appointment-list :key="sessionVersion + ':' + appointmentId" :initial-id="appointmentId" :token="token" :resume="resume"
-                          @pending-detail="rememberPending"
-                          @expired="signOut" @reselect="showSlots()" @cancel-start="bookingNotice = ''" />
-      </template>
-      <view v-if="section === 'confirm'" class="card">
-        <view class="heading">{{ joining ? '核对候补信息' : selectedSlot.confirmationRequired ? '核对占号信息' : '确认挂号' }}</view>
-        <view class="summary">{{ selectedSlot.departmentName }} · {{ selectedSlot.doctorName }}</view>
-        <view class="muted">
-          {{ selectedSlot.date }} {{ selectedSlot.period === 'AM' ? '上午' : '下午' }}
-          {{ selectedSlot.startsAt.slice(11, 16) }}
-        </view>
-        <view class="label">就诊人</view>
-        <view v-if="loading" class="muted">正在获取就诊人…</view>
-        <view v-else-if="listError">
-          <view class="error">{{ listError }}</view>
-          <button class="secondary small retry" @tap="refresh">重新加载</button>
-        </view>
-        <view v-else-if="!patients.length">
-          <view class="muted">请先添加就诊人，添加后将返回此排班。</view>
-          <button class="secondary small retry" @tap="addForBooking">添加就诊人</button>
-        </view>
-        <picker v-else :value="Math.max(patientIndex, 0)" :range="patients" range-key="displayName"
-                :disabled="submitting" @change="choosePatient">
-          <view class="picker-value">{{ patients[patientIndex]?.displayName || '请选择就诊人' }} ⌄</view>
-        </picker>
-        <view v-if="joining" class="muted">
-          候补按登记顺序递补，等待期间不占号。请留意站内信，获得预留后须在 15 分钟内、开诊前确认。
-        </view>
-        <view v-else-if="selectedSlot.confirmationRequired" class="muted">
-          提交后请在 15 分钟内、开诊前确认预约。超时将释放号源。
-        </view>
-        <view v-if="bookingError" class="error" role="alert">{{ bookingError }}</view>
-        <button v-if="patients.length" class="primary" :loading="submitting"
-                :disabled="submitting || patientIndex < 0 || loading || !!listError" @tap="submitBooking">
-          {{ bookingError ? '重试原请求' : joining ? '确认登记候补' : selectedSlot.confirmationRequired ? '提交占号' : '确认挂号' }}
-        </button>
-        <button class="secondary small retry" :disabled="submitting" @tap="showSlots()">返回选号</button>
-      </view>
-      <template v-if="section === 'patients'">
+    <view class="content">
+      <view v-if="section === 'patients'" class="profiles">
+        <view class="section-head"><view class="heading">{{ addingForBooking ? '添加就诊人' : '我的就诊人' }}</view></view>
         <view v-if="!addingForBooking" class="card list-card">
           <view v-if="loading" class="muted">正在获取就诊人…</view>
           <view v-else-if="listError">
@@ -102,31 +66,96 @@
             <button class="secondary small retry" @tap="refresh">重新加载</button>
           </view>
           <template v-else>
-            <view v-if="!patients.length" class="muted">暂无就诊人，可在下方添加。</view>
-            <view v-for="patient in patients" :key="patient.id" class="patient">{{ patient.displayName }}</view>
+            <view v-if="!patients.length" class="empty">
+              <view class="symbol"><clinic-icon name="patients" :size="32" /></view>
+              暂无就诊人，可在下方添加。
+            </view>
+            <view v-for="patient in patients" :key="patient.id" class="patient">
+              <view class="symbol"><clinic-icon name="patients" :size="22" /></view>
+              <text>{{ patient.displayName }}</text>
+            </view>
           </template>
         </view>
 
         <view class="card">
           <form @submit="savePatient">
-            <view class="heading">添加就诊人</view>
+            <view v-if="!addingForBooking" class="subheading">添加就诊人</view>
             <view class="label">就诊人昵称</view>
             <input v-model="displayName" class="nickname" placeholder="输入 1–30 个字符" :maxlength="-1" />
-            <view v-if="error" class="error">{{ error }}</view>
-            <button class="primary" form-type="submit" :loading="saving" :disabled="saving || loading || !!listError">
-              添加
+            <view v-if="error" class="error" role="alert">{{ error }}</view>
+            <button class="primary retry" form-type="submit" :loading="saving" :disabled="saving || loading || !!listError">
+              <clinic-icon v-if="!saving" name="plus" :size="17" color="#fff" />添加
             </button>
-            <button v-if="addingForBooking" class="secondary small retry" :disabled="saving" @tap="backToConfirmation">
+            <button v-if="addingForBooking" class="outline retry" :disabled="saving" @tap="backToConfirmation">
               返回核对信息
             </button>
           </form>
         </view>
+      </view>
+      <view v-show="section === 'slots'">
+        <view v-if="slotNotice" class="error" role="alert">{{ slotNotice }}</view>
+        <slot-search :token="token" :visible="section === 'slots'" :resume="resume" @expired="signOut" @select="selectSlot" @open="showAppointments" />
+      </view>
+      <waitlist-list v-if="section === 'waitlist'" :token="token" :resume="resume" @expired="signOut" @open="showAppointments" />
+      <notification-list v-if="section === 'inbox'" :token="token" @expired="signOut" @open="showAppointments" />
+      <template v-if="section === 'appointments'">
+        <view v-if="bookingNotice" class="notice" role="status">{{ bookingNotice }}</view>
+        <appointment-list :key="sessionVersion + ':' + appointmentId" :initial-id="appointmentId" :token="token" :resume="resume"
+                          @pending-detail="rememberPending"
+                          @expired="signOut" @reselect="showSlots()" @cancel-start="bookingNotice = ''" />
       </template>
+      <view v-if="section === 'confirm'" class="confirmation">
+        <view class="section-head">
+          <view class="heading">{{ joining ? '核对候补信息' : selectedSlot.confirmationRequired ? '核对占号信息' : '确认挂号' }}</view>
+        </view>
+        <view class="card">
+          <view class="visit">
+            <view class="symbol"><clinic-icon name="doctor" :size="26" /></view>
+            <view>
+              <view class="subheading">{{ selectedSlot.departmentName }} · {{ selectedSlot.doctorName }}</view>
+              <view class="muted">
+                {{ selectedSlot.date }} {{ selectedSlot.period === 'AM' ? '上午' : '下午' }}
+                {{ selectedSlot.startsAt.slice(11, 16) }}–{{ selectedSlot.endsAt.slice(11, 16) }}
+              </view>
+            </view>
+          </view>
+          <view class="label">就诊人</view>
+          <view v-if="loading" class="muted">正在获取就诊人…</view>
+          <view v-else-if="listError">
+            <view class="error">{{ listError }}</view>
+            <button class="secondary small retry" @tap="refresh">重新加载</button>
+          </view>
+          <view v-else-if="!patients.length">
+            <view class="muted">请先添加就诊人，添加后将返回此排班。</view>
+            <button class="secondary small retry" @tap="addForBooking">添加就诊人</button>
+          </view>
+          <picker v-else :value="Math.max(patientIndex, 0)" :range="patients" range-key="displayName"
+                  :disabled="submitting" @change="choosePatient">
+            <view class="picker-value">
+              <text>{{ patients[patientIndex]?.displayName || '请选择就诊人' }}</text>
+              <clinic-icon name="down" :size="16" color="#647895" />
+            </view>
+          </picker>
+          <view v-if="joining" class="deadline">
+            候补按登记顺序递补，等待期间不占号。请留意站内信，获得预留后须在 15 分钟内、开诊前确认。
+          </view>
+          <view v-else-if="selectedSlot.confirmationRequired" class="deadline">
+            提交后请在 15 分钟内、开诊前确认预约。超时将释放号源。
+          </view>
+          <view v-if="bookingError" class="error" role="alert">{{ bookingError }}</view>
+          <button v-if="patients.length" class="primary retry" :loading="submitting"
+                  :disabled="submitting || patientIndex < 0 || loading || !!listError" @tap="submitBooking">
+            {{ bookingError ? '重试原请求' : joining ? '确认登记候补' : selectedSlot.confirmationRequired ? '提交占号' : '确认挂号' }}
+          </button>
+          <button class="outline retry" :disabled="submitting" @tap="showSlots()">返回选号</button>
+        </view>
+      </view>
     </view>
   </view>
 </template>
 
 <script setup>
+import ClinicIcon from './ClinicIcon.vue'
 import { computed, ref, watch } from 'vue'
 import { onLoad, onShow } from '@dcloudio/uni-app'
 import { addPatient, bookAppointment, demoEnabled, joinWaitlist, listPatients, login } from '../../api'
@@ -140,6 +169,13 @@ import SlotSearch from './SlotSearch.vue'
 const TOKEN_KEY = 'clinic-patient-token'
 const PENDING_KEY = 'clinic-pending-appointment'
 const token = ref('')
+const tabs = [
+  { id: 'slots', title: '排班查询' },
+  { id: 'appointments', title: '我的预约' },
+  { id: 'waitlist', title: '我的候补' },
+  { id: 'inbox', title: '站内信' },
+  { id: 'patients', title: '我的就诊人' }
+]
 const section = ref('slots')
 const patients = ref([])
 const displayName = ref('')
@@ -176,7 +212,14 @@ function rememberPending(id) {
   else uni.removeStorageSync(PENDING_KEY)
 }
 
+function switchTab(id) {
+  if (id === 'slots') showSlots()
+  else if (id === 'appointments') showAppointments()
+  else section.value = id
+}
+
 watch(section, value => {
+  uni.pageScrollTo({ scrollTop: 0, duration: 0 })
   if (value === 'confirm' || (value === 'patients' && !addingForBooking.value)) refresh()
 })
 
@@ -358,34 +401,153 @@ async function savePatient() {
 </script>
 
 <style scoped>
-.content { max-width: 620px; margin: 0 auto; padding: 44rpx 32rpx; }
-.card {
-  margin-bottom: 28rpx;
-  padding: 32rpx;
-  border: 1px solid #dce8e2;
-  border-radius: 20rpx;
+.welcome {
+  min-height: 100vh;
   background: #fff;
 }
-.title { font-size: 42rpx; font-weight: 700; }
-.heading { margin-bottom: 22rpx; font-size: 33rpx; font-weight: 700; }
-.toolbar { display: flex; justify-content: space-between; align-items: center; gap: 16rpx; margin-bottom: 28rpx; }
-.label { margin: 24rpx 0 12rpx; color: #526962; font-size: 27rpx; }
-button { margin: 0; border-radius: 12rpx; font-size: 29rpx; }
-button::after { border: 0; }
-.primary { color: #fff; background: #0e6a59; margin-top: 24rpx; }
-.secondary { background: #edf5f0; color: #135b4e; }
-.small { font-size: 25rpx; margin: 0; padding: 0 20rpx; }
-.demo-actions { display: flex; gap: 16rpx; }
-.demo-actions button { flex: 1; }
-.section-tabs { display: flex; gap: 8rpx; margin-bottom: 28rpx; }
-.section-tabs button { flex: 1 0 auto; padding: 0 6rpx; }
-.tab-active { background: #0e6a59; color: #fff; }
-.muted { color: #526962; }
-.error { margin-top: 18rpx; color: #a32626; font-size: 27rpx; }
-.success { color: #0e6a59; font-weight: 700; }
-.summary { font-size: 30rpx; font-weight: 700; margin-bottom: 8rpx; }
-.picker-value { padding: 18rpx; border: 1px solid #b8cbc2; border-radius: 10rpx; }
-.retry { margin-top: 16rpx; }
-.patient + .patient { border-top: 1px solid #dce8e2; margin-top: 18rpx; padding-top: 18rpx; }
-.nickname { height: 78rpx; border: 1px solid #b8cbc2; border-radius: 10rpx; padding: 0 18rpx; }
+.cover { position: relative; height: 64vw; max-height: 340px; }
+.hospital { position: absolute; inset: 0; width: 100%; height: 100%; }
+.login-panel {
+  position: relative;
+  padding: 26px 26px calc(32px + env(safe-area-inset-bottom));
+  margin: -20px auto 0;
+  border-radius: 24px 24px 0 0;
+  background: #fff;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: .5px;
+}
+.brand-icon { width: 32px; height: 32px; }
+.title { margin: 24px 0 6px; font-size: 27px; font-weight: 700; line-height: 1.4; }
+.intro { color: #637692; font-size: 14px; }
+.demo-actions, .wechat, .wechat-guide { margin-top: 26px; }
+.wechat { min-height: 48px; }
+.wechat-guide { display: flex; gap: 10px; padding: 18px; border-radius: 14px; background: #edf3ff; color: #2253d2; }
+.demo-label { display: flex; align-items: center; gap: 14px; font-size: 13px; color: #637692; }
+.demo-label::after { content: ""; flex: 1; height: 1px; background: #e7edf5; }
+.account {
+  margin-top: 12px;
+  gap: 14px;
+  padding: 13px 16px;
+  border: 1px solid #dce8ff;
+  border-radius: 15px;
+  color: #14294b;
+  font-size: 17px;
+  background: #f3f7ff;
+}
+.alternate { background: #f2fbfa; border-color: #d0eeeb; }
+.next { margin-left: auto; }
+.avatar { width: 44px; height: 44px; }
+.privacy { display: flex; gap: 6px; align-items: center; margin-top: 23px; font-size: 12px; color: #647895; }
+.site-header { background: #fff; border-bottom: 1px solid #e5ebf4; }
+.toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 64px;
+  max-width: 1100px;
+  margin: auto;
+  padding: 0 18px;
+}
+.logout { color: #647895; padding: 0; font-weight: 400; font-size: 13px; }
+.content {
+  max-width: 820px;
+  margin: 0 auto;
+  padding: 22px 16px calc(98px + env(safe-area-inset-bottom));
+}
+.section-tabs {
+  display: flex;
+  justify-content: space-around;
+  align-items: center;
+  position: fixed;
+  z-index: 5;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 5px 4px calc(5px + env(safe-area-inset-bottom));
+  border-top: 1px solid #e6ebf4;
+  box-shadow: 0 -4px 18px rgba(38, 75, 138, .035);
+  background: #fff;
+}
+.nav-item {
+  flex: 1;
+  flex-direction: column;
+  padding: 6px 0;
+  gap: 4px;
+  font-weight: 400;
+  font-size: 12px;
+  color: #647895;
+}
+.tab-active { color: #3064ed; font-weight: 600; }
+.visit, .patient { display: flex; align-items: center; gap: 12px; }
+.visit { padding-bottom: 18px; border-bottom: 1px solid #e6ebf4; }
+.visit .muted { margin-top: 3px; }
+.list-card .empty { padding: 14px 0; }
+.patient { font-size: 16px; font-weight: 600; }
+.patient + .patient { border-top: 1px solid #e5ebf4; margin-top: 12px; padding-top: 12px; }
+.profiles, .confirmation { max-width: 560px; margin: auto; }
+.nickname { font-size: 16px; }
+@media (min-width: 600px) {
+  .welcome {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    padding: 36px;
+    background: radial-gradient(ellipse at 10% 0, #deebff, transparent 65%), #f2f7ff;
+  }
+  .login-layout {
+    width: 100%;
+    max-width: 470px;
+    overflow: hidden;
+    border-radius: 26px;
+    background: #fff;
+    box-shadow: 0 24px 74px rgba(28, 68, 145, .12);
+  }
+  .login-panel { padding: 32px 42px 40px; }
+  .cover { height: 250px; }
+}
+@media (min-width: 900px) {
+  .login-layout { display: flex; align-items: stretch; max-width: 1020px; min-height: 540px; }
+  .cover { height: auto; max-height: none; flex: 1; }
+  .login-panel {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    width: 45%;
+    min-width: 408px;
+    box-sizing: border-box;
+    margin: 0;
+    padding: 52px;
+  }
+  .title { font-size: 31px; margin: 38px 0 8px; }
+  .demo-actions { margin-top: 32px; }
+  .privacy { margin-top: 28px; }
+  .content { padding: 40px 24px 80px; }
+  .section-tabs {
+    position: static;
+    gap: 6px;
+    padding: 0;
+    box-shadow: none;
+    border: none;
+  }
+  .toolbar { min-height: 72px; }
+  .nav-item { flex: auto; flex-direction: row; gap: 7px; padding: 8px 13px; font-size: 14px; }
+  .tab-active { background: #edf3ff; }
+}
+@media (max-width: 359px) {
+  .login-panel { padding: 20px; }
+  .nav-item { font-size: 11px; }
+  .content { padding-left: 12px; padding-right: 12px; }
+}
+@media (hover: hover) {
+  .account:hover { border-color: #8faeff; background: #eaf1ff; }
+  .alternate:hover { border-color: #74cfbe; background: #e4f9f4; }
+  .nav-item:hover, .logout:hover { color: #3064ed; }
+}
 </style>
