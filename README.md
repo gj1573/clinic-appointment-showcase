@@ -76,11 +76,23 @@
 
 ## 快速启动
 
-准备 **JDK 17、Maven 3.9、Node.js 24.2+**，从下列方式选择一种。启动指南包含数据库初始化、演示账号和两个前端的命令。
+启动 Docker 的 Linux 容器引擎后，在仓库根执行。首次会下载镜像和构建依赖。
+
+```sh
+docker compose -f 代码/backend/compose.demo.yaml up --build -d --wait
+```
+
+在本机终端读取自动生成的工作台演示口令，供 `admin`、`doctor-a` 或 `doctor-b` 登录。
+
+```sh
+docker compose -f 代码/backend/compose.demo.yaml exec -T api cat /run/clinic-demo/clinic.auth.demo-password
+```
+
+本机 MySQL 与 IDEA 方式需要 **JDK 17、Maven 3.9 和 Node.js 24.2+**。
 
 | 方式 | 后端就绪 | 员工工作台 | 患者 H5 |
 | --- | --- | --- | --- |
-| [Docker Compose 隔离演示](代码/运行说明.md#用-compose-启动独立演示环境)，默认开启限时确认与候补 | [18610/ready](http://127.0.0.1:18610/ready) | [localhost:15611](http://localhost:15611) | [localhost:15612](http://localhost:15612) |
+| [Docker Compose 隔离演示](代码/运行说明.md#用-compose-启动独立演示环境)，默认开启限时确认与候补 | [18610/ready](http://127.0.0.1:18610/ready) | [127.0.0.1:15611](http://127.0.0.1:15611) | [127.0.0.1:15612](http://127.0.0.1:15612) |
 | [本机 MySQL 8 与 IDEA](代码/运行说明.md#本机-mysql-与-idea-方式)，默认直接挂号 | [8091/ready](http://127.0.0.1:8091/ready) | [localhost:5173](http://localhost:5173) | [localhost:5174](http://localhost:5174) |
 
 先用 `admin` 给林医生发布明天上午的一个号。用「患者 A」在 H5 完成预约后，登录 `doctor-a` 按排班日期查看名单。启用候补时，让「患者 B」用独立会话登记，再由患者 A 取消。患者 B 可从站内信打开预留并确认。[双账号演示](代码/演示与验证.md#候补挂号)

@@ -8,6 +8,38 @@ permissions:
   contents: read
 
 jobs:
+  docker-demo:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      CLINIC_CH16_CLEAN: '1'
+    defaults:
+      run:
+        working-directory: 代码/backend
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Prepare the acceptance browser outside the checkout
+        run: |
+          npm install --no-save --no-package-lock --prefix "$RUNNER_TEMP/clinic-ui" playwright@1.56.1
+          "$RUNNER_TEMP/clinic-ui/node_modules/.bin/playwright" install --with-deps chromium
+          echo "NODE_PATH=$RUNNER_TEMP/clinic-ui/node_modules" >> "$GITHUB_ENV"
+      - name: P1–P4 clean Compose startup, browser and recovery
+        run: node scripts/verify-ch16.mjs
+      - name: Retain Compose acceptance evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: clinic-docker-demo-${{ github.run_id }}-${{ github.run_attempt }}
+          include-hidden-files: true
+          retention-days: 7
+          path: |
+            代码/backend/.local/clinic16-*/P.txt
+            代码/backend/.local/clinic16-*/P2-*.png
   clinic:
     runs-on: ubuntu-24.04
     timeout-minutes: 40

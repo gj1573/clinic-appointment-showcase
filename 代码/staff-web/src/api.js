@@ -1,6 +1,7 @@
-export const baseUrl = (import.meta.env.VITE_CLINIC_API_BASE || 'http://127.0.0.1:8091').replace(/\/+$/, '')
+const defaultBaseUrl = import.meta.env.VITE_CLINIC_SAME_ORIGIN === 'true' ? '' : 'http://127.0.0.1:8091'
+export const baseUrl = (import.meta.env.VITE_CLINIC_API_BASE || defaultBaseUrl).replace(/\/+$/, '')
 
-// 工作台直接请求后端，统一设置令牌、十秒超时和错误状态。
+// 工作台统一设置令牌、十秒超时和错误状态。
 async function request(path, { method = 'GET', body, token } = {}) {
   const headers = { Accept: 'application/json' }
   if (body !== undefined) headers['Content-Type'] = 'application/json'

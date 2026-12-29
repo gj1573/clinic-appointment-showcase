@@ -16,7 +16,8 @@ for(const line of settings.split(/\r?\n/)) if(/^[A-Z_]+=/.test(line)){
   const [name,value]=line.split('=')
   env[name]=value
 }
-env.HTTP_PORT='18610'
+env.HTTP_PORT=process.env.CLINIC_K1_HTTP_PORT || '18610'
+const api='http://127.0.0.1:'+env.HTTP_PORT
 const log=text=>{
   console.log(text)
   appendFileSync(join(dir,'K1.txt'),text+'\n')
@@ -34,7 +35,7 @@ const day=new Date(Date.now()+3*86400000).toISOString().slice(0,10)
 let employees
 for(const mode of ['empty','upgrade']){
   const name=run+'-'+mode
-  const compose=(args,input)=>exec('docker',['compose','-f','compose.yaml','-p',name,...args],input)
+  const compose=(args,input,settings=env)=>exec('docker',['compose','-f','compose.yaml','-p',name,...args],input,settings)
   const db=(query)=>compose(['exec','-T','mysql','bash','-ec',
     'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot -BN --default-character-set=utf8mb4 clinic_ch11_demo'],query)
   const down=()=>compose(['down','--timeout','20'])
@@ -63,7 +64,7 @@ for(const mode of ['empty','upgrade']){
       let healthy
       for(let i=0;i<80;i++){
         healthy=compose(['ps','--status','running','--format','{{.Service}} {{.Health}}'])
-        if(healthy.includes('api healthy') && await fetch('http://127.0.0.1:18610/ready',{signal:AbortSignal.timeout(2000)}).then(r=>r.ok,()=>false)) break
+        if(healthy.includes('api healthy') && await fetch(api+'/ready',{signal:AbortSignal.timeout(2000)}).then(r=>r.ok,()=>false)) break
         await delay(1500)
       }
       log(healthy)
@@ -72,7 +73,7 @@ for(const mode of ['empty','upgrade']){
         if(round===1) employees=compose(['exec','-T','mysql','bash','-ec',
           'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysqldump -uroot --no-create-info --skip-triggers --compact --skip-add-locks --no-tablespaces --set-gtid-purged=OFF clinic_ch11_demo staff'])
         log(exec(process.execPath,['scripts/seed-ch05-demo.mjs',day],undefined,
-          {...process.env,CLINIC_TEST_API:'http://127.0.0.1:18610',CLINIC_TEST_ADMIN_PASSWORD:env.DEMO_PASSWORD}))
+          {...process.env,CLINIC_TEST_API:api,CLINIC_TEST_ADMIN_PASSWORD:env.DEMO_PASSWORD}))
         assert.equal(db('SELECT COUNT(*) FROM clinic_slot; SELECT COUNT(*) FROM appointment WHERE status="BOOKED";'),'2\n2')
       } else {
         assert.equal(db(audit),db('USE clinic_ch11_v1;\n'+audit))
@@ -83,6 +84,19 @@ for(const mode of ['empty','upgrade']){
       if(first) assert.equal(after,first)
       first=after
       if(round===1) down()
+    }
+    if(mode==='empty'){
+      // 空值触发手工 Compose 的默认配置，旧卷仍包含已建立的演示员工。
+      compose(['up','-d','--wait','api'],undefined,{...env,DEMO_ENABLED:''})
+      const login=(path,body)=>fetch(api+path,{
+        method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),
+        signal:AbortSignal.timeout(5000)
+      })
+      const patient=await login('/api/user/login',{demoAccount:'demo-a'})
+      const employee=await login('/api/staff/login',{username:'admin',password:env.DEMO_PASSWORD})
+      assert.equal(patient.status,400)
+      assert.equal(employee.status,401)
+      log('P4 manual Compose default: patient demo HTTP 400, existing demo staff HTTP 401')
     }
   } catch(error) {
     const logs=compose(['logs','--tail','40','migrate','mysql','api'])

@@ -1,4 +1,7 @@
 **
+!pom.xml
 !clinic-server/
-!clinic-server/target/
-!clinic-server/target/clinic-server-1.0.0-SNAPSHOT.jar
+!clinic-server/pom.xml
+!clinic-server/src/
+!clinic-server/src/main/
+!clinic-server/src/main/**

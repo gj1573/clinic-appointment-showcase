@@ -33,14 +33,8 @@ services:
       MYSQL_PWD: ${MIGRATION_PASSWORD:?}
     volumes:
       - ./sql:/sql:ro
-    entrypoint: ["/bin/bash","-euc"]
-    command:
-      - |
-        set -o pipefail
-        for file in /sql/{01,02,03,06,07,08,09,10,12,13,14}-*.sql; do
-          echo "migration $$file"
-          sed 's/clinic_appointment/clinic_ch11_demo/g' "$$file" | mysql -hmysql -umigrate --default-character-set=utf8mb4 clinic_ch11_demo
-        done
+      - ./scripts/migrate-compose.sh:/migrate.sh:ro
+    entrypoint: ["/bin/bash", "/migrate.sh"]
   api:
     build: .
     depends_on:

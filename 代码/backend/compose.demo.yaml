@@ -1,0 +1,98 @@
+name: clinic-demo
+services:
+  credentials:
+    image: alpine:3.22
+    entrypoint: ["/bin/sh", "/init-demo.sh"]
+    volumes:
+      - ./scripts/init-demo-credentials.sh:/init-demo.sh:ro
+      - mysql-credentials:/mysql
+      - migrate-credentials:/migrate
+      - api-credentials:/api
+  mysql:
+    image: mysql:8.0.44
+    depends_on:
+      credentials:
+        condition: service_completed_successfully
+    environment:
+      MYSQL_ROOT_HOST: localhost
+      MYSQL_ROOT_PASSWORD_FILE: /run/clinic-demo/root
+      MYSQL_DATABASE: clinic_ch11_demo
+      MYSQL_USER: migrate
+      MYSQL_PASSWORD_FILE: /run/clinic-demo/migration
+      APP_PASSWORD_FILE: /run/clinic-demo/app
+    volumes:
+      - data:/var/lib/mysql
+      - mysql-credentials:/run/clinic-demo:ro
+      - ./scripts/grant-ch11.sh:/docker-entrypoint-initdb.d/11-grant.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=$$(cat /run/clinic-demo/migration) mysql -h127.0.0.1 -umigrate clinic_ch11_demo -e 'SELECT 1'"]
+      interval: 3s
+      timeout: 4s
+      retries: 40
+  redis:
+    image: redis:7.4-alpine
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -qx PONG"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  migrate:
+    image: mysql:8.0.44
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      MIGRATION_PASSWORD_FILE: /run/clinic-demo/password
+    volumes:
+      - migrate-credentials:/run/clinic-demo:ro
+      - ./sql:/sql:ro
+      - ./scripts/migrate-compose.sh:/migrate.sh:ro
+    entrypoint: ["/bin/bash", "/migrate.sh"]
+  api:
+    build: .
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${HTTP_PORT:-18610}:8091"
+    environment:
+      SPRING_CONFIG_IMPORT: configtree:/run/clinic-demo/
+      CLINIC_BIND_ADDRESS: 0.0.0.0
+      CLINIC_DB_URL: jdbc:mysql://mysql:3306/clinic_ch11_demo?connectionTimeZone=Asia%2FShanghai
+      CLINIC_DB_USER: clinic_app
+      CLINIC_REDIS_HOST: redis
+      CLINIC_DEMO_ENABLED: "true"
+      CLINIC_CONFIRMATION_ENABLED: "true"
+    volumes:
+      - api-credentials:/run/clinic-demo:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:8091/ready"]
+      interval: 3s
+      timeout: 4s
+      retries: 40
+  staff-web: &web
+    build: ../staff-web
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${STAFF_PORT:-15611}:80"
+    volumes:
+      - ./deploy/nginx-demo.conf:/etc/nginx/conf.d/default.conf:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1/ && wget -q -O /dev/null http://127.0.0.1/ready"]
+      interval: 3s
+      timeout: 4s
+      retries: 20
+  patient-h5:
+    <<: *web
+    build: ../patient-mini
+    ports:
+      - "127.0.0.1:${PATIENT_PORT:-15612}:80"
+volumes:
+  data:
+  mysql-credentials:
+  migrate-credentials:
+  api-credentials:
