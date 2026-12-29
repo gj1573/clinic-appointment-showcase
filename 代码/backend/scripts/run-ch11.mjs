@@ -37,8 +37,10 @@ const chapter12 = process.argv.includes('--chapter12')
 const chapter13 = process.argv.includes('--chapter13')
 const chapter14 = process.argv.includes('--chapter14')
 const chapter15 = process.argv.includes('--chapter15')
+const chapter19 = process.argv.includes('--chapter19')
+if (chapter19) assert.deepEqual(process.argv.slice(2), ['--chapter19'])
 const combined = chapter12 && !process.argv.includes('--push') && !process.argv.includes('--cache')
-const web = process.argv.includes('--web') || combined || chapter13 || chapter14 || chapter15
+const web = process.argv.includes('--web') || combined || chapter13 || chapter14 || chapter15 || chapter19
 const cache = chapter12 && !process.argv.includes('--push')
 const mysqlPort = load ? 13617 : web ? 13612 : 13611
 const redisPort = chapter18 ? 16618 : 16611, port = load ? 18617 : web ? 18611 : 18613
@@ -97,7 +99,7 @@ const snapshot = `SELECT s.id,s.capacity,s.remaining,a.id,a.status,q.queue_no,q.
  LEFT JOIN notification n ON n.event_id=e.id ORDER BY s.id,a.id;`
 let daemon, group, ctx, api, extraApi, db
 async function database() {
-  for (const p of [mysqlPort,port,...(chapter18?[port+1,redisPort]:[]),...(web?[15611,15612]:[]),...(!load && (!web || chapter14 || chapter15)?[port+1]:[]),...(selected('K4') || cache?[redisPort]:[])]) {
+  for (const p of [mysqlPort,port,...(chapter18?[port+1,redisPort]:[]),...(web?[15611,15612]:[]),...(!load && (!web || chapter14 || chapter15)?[port+1]:[]),...(selected('K4') || cache || chapter19?[redisPort]:[])]) {
     const server=createServer().listen(p,'127.0.0.1')
     await once(server,'listening')
     server.close()
@@ -109,6 +111,7 @@ async function database() {
   writeFileSync(init,`ALTER USER 'root'@'localhost' IDENTIFIED BY '${root}';\n`,{mode:0o600})
   daemon=start('mysqld',[...args,'--console','--mysqlx=OFF','--bind-address=127.0.0.1','--port='+mysqlPort,
     '--socket='+join(work,'mysql.sock'),'--skip-log-bin','--init-file='+init,'--performance-schema=ON',
+    ...(chapter19?['--performance-schema-max-sql-text-length=4096']:[]),
     ...(load?['--pid-file='+join(work,'mysqld.pid')]:[])],'mysql.log')
   await wait(daemon,()=>daemon.output?.includes('ready for connections'))
   unlinkSync(init)
@@ -121,7 +124,7 @@ async function database() {
 async function prepare(name,ch,legacy=false) {
   group=name
   db='clinic_ch'+ch+'_k11_'+name.toLowerCase()
-  assert.match(db,chapter18 ? /^clinic_ch18_k11_r$/ : load ? /^clinic_ch17_k11_q$/ : /^clinic_ch(0[4-9]|1[0-5])_k11_[a-z0-9]+$/)
+  assert.match(db,chapter19 ? /^clinic_ch19_k11_s$/ : chapter18 ? /^clinic_ch18_k11_r$/ : load ? /^clinic_ch17_k11_q$/ : /^clinic_ch(0[4-9]|1[0-5])_k11_[a-z0-9]+$/)
   const clock=join(work,db+'.txt')
   writeFileSync(clock,ch==='08'?'2035-01-02T10:00:00+08:00':'2035-01-01T08:30:00+08:00')
   ctx={...env,CLINIC_TEST_GROUP:group,CLINIC_TEST_TRACE:join(out,group+'.jsonl'),
@@ -145,7 +148,7 @@ async function prepare(name,ch,legacy=false) {
     GRANT SELECT, INSERT, UPDATE, TRIGGER ON ${db}.* TO 'checks'@'localhost';`)
   console.log(group,db)
 }
-async function launch({second=false,demoOn=true,confirm=true,limit=0,initial=0}={}) {
+async function launch({second=false,demoOn=true,confirm=true,limit=0,initial=0,visitCache=cache}={}) {
   const p=port+Number(second)
   const system=['C','C2','K4'].includes(group)
   const controlled=group==='O'
@@ -163,8 +166,8 @@ async function launch({second=false,demoOn=true,confirm=true,limit=0,initial=0}=
     CLINIC_REMINDER_DELAY_MS:group==='M'?'300':'2000',CLINIC_REMINDER_BATCH_SIZE:group==='M'?'2':'50',
     CLINIC_EXPIRY_BATCH_SIZE:'3',CLINIC_EXPIRY_DELAY_MS:'500',CLINIC_BOOKING_REDIS_LIMIT:String(limit),
     CLINIC_REDIS_PORT:String(redisPort),CLINIC_BOOKING_REDIS_KEY_PREFIX:db,
-    CLINIC_VISIT_CACHE_ENABLED:String(chapter18 ? second : cache),CLINIC_VISIT_CACHE_PREFIX:db+':visits',
-    ...(load ? {CLINIC_BIND_ADDRESS:'127.0.0.1', SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE:'10',
+    CLINIC_VISIT_CACHE_ENABLED:String(chapter18 ? second : visitCache),CLINIC_VISIT_CACHE_PREFIX:db+':visits',
+    ...(load || chapter19 ? {CLINIC_BIND_ADDRESS:'127.0.0.1', SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE:'10',
       CLINIC_NOTIFY_INITIAL_MS:'3600000', CLINIC_CLOSING_DELAY_MS:'3600000',
       CLINIC_EXPIRY_DELAY_MS:'3600000', CLINIC_REMINDER_MINUTES:'0'} : {}),
     ...(controlled ? {SERVER_ADDRESS:'127.0.0.1',CLINIC_NOTIFY_INITIAL_MS:'3600000',
@@ -315,6 +318,24 @@ async function browser() {
   await testBrowser({out,demo,ctx,jwt,query:q=>sql(q,db),dump,restart:async()=>{await stop(api);await launch()}})
   await finish()
 }
+async function aheadCounts() {
+  await prepare('S','19')
+  await launch()
+  await previews()
+  Object.assign(process.env,ctx)
+  let redis
+  const {verifyAhead}=await import('./verify-ch19.mjs')
+  await verifyAhead({out,demo,write:(label,data)=>log('S.txt',label+' '+JSON.stringify(data)+'\n'),
+    enableCache:async()=>{
+      await stop(api)
+      redis=start('redis-server',['--bind','127.0.0.1','--port',String(redisPort),'--appendonly','no','--save',''],'redis.log')
+      await wait(redis,()=>/ready to accept connections/i.test(redis.output))
+      await launch({visitCache:true})
+    },
+    cached:slot=>run('redis-cli',['-h','127.0.0.1','-p',String(redisPort),'--raw','ZRANGE',db+':visits:{'+slot+'}:waiting','0','-1']),
+    offline:()=>stop(redis)})
+  await finish()
+}
 async function visits() {
   let redis
   async function startRedis() {
@@ -408,6 +429,7 @@ async function performanceTest() {
 try {
   await database()
   if(load) await performanceTest()
+  else if(chapter19) await aheadCounts()
   else if(chapter15) await offerDelivery()
   else if(chapter14) await waitlist()
   else if(chapter13) await reminders()

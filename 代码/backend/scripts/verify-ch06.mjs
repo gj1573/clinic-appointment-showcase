@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import {
   requireSandbox, mysql, get, post, expect, snapshot, setClock, locked, waitForLocks, nextDate,
-  staff, patient, fixture, db, patientPath, doctorPath, see, queue, bookConfirmed
+  staff, patient, fixture, db, patientPath, doctorPath, see, queue, bookConfirmed, doctorView
 } from './acceptance.mjs'
 
 requireSandbox('06')
@@ -67,8 +67,8 @@ async function arrive({ date, grain, rain }) {
   setClock(date, '09:00:00')
   const first = expect(await check(a, grain), 200)
   const second = expect(await check(b, rain), 200)
-  assert.deepEqual(first.queue, { number: 1, status: 'WAITING', round: 1, checkedInAt: date + 'T09:00:00+08:00' })
-  assert.deepEqual(second.queue, { ...first.queue, number: 2 })
+  assert.deepEqual(first.queue, { number: 1, status: 'WAITING', round: 1, checkedInAt: date + 'T09:00:00+08:00', aheadCount: 0 })
+  assert.deepEqual(second.queue, { ...first.queue, number: 2, aheadCount: 1 })
   return [first, second]
 }
 
@@ -103,8 +103,8 @@ if (process.argv.includes('--legacy')) {
   expect(await check(a, grain), 409)
   assert.equal(mysql(`SELECT COUNT(*) FROM visit_queue WHERE slot_id=${slot.id}`), '0')
   const [first, second] = await arrive(data)
-  assert.deepEqual(expect(await queue(doc, date), 200), [second, first])
-  assert.deepEqual(expect(await arrivals(slot.id), 200), { current: null, waiting: [first, second], missed: [] })
+  assert.deepEqual(expect(await queue(doc, date), 200), [second, first].map(doctorView))
+  assert.deepEqual(expect(await arrivals(slot.id), 200), { current: null, waiting: [first, second].map(doctorView), missed: [] })
   audit('F1', slot, [waiting(grain, 1), waiting(rain, 2)])
 }
 

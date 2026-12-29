@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import {
   requireSandbox, mysql, get, post, expect, snapshot, setClock, locked, waitForLocks, nextDate,
-  staff, patient, fixture, db, patientPath, doctorPath, see, bookConfirmed
+  staff, patient, fixture, db, patientPath, doctorPath, see, bookConfirmed, doctorView
 } from './acceptance.mjs'
 
 requireSandbox('07')
@@ -71,7 +71,8 @@ async function audit(label, { slot, grain, rain }, called = false) {
   const queue = await arrivals(slot)
   const first = await detail(b, rain)
   const second = await detail(a, grain)
-  assert.deepEqual(queue, { current: called ? first : null, waiting: called ? [second] : [first, second], missed: [] })
+  assert.deepEqual([first.queue.aheadCount, second.queue.aheadCount], called ? [null, 0] : [0, 1])
+  assert.deepEqual(queue, { current: called ? first : null, waiting: (called ? [second] : [first, second]).map(doctorView), missed: [] })
   assert.deepEqual(compact(second), [grain,'BOOKED',1,2,'WAITING'])
   assert.deepEqual(compact(first), [rain,'BOOKED',2,1,called ? 'CALLED' : 'WAITING'])
   assert.equal(snapshot(slot).remaining, 0)
@@ -110,7 +111,7 @@ async function firstRound(data, concurrent) {
   setClock(date, '09:01:00')
   const missed = expect(await miss(grain, oldMiss), 200)
   assert.deepEqual(compact(missed), [grain,'BOOKED',1,1,'MISSED'])
-  assert.deepEqual(await arrivals(slot), { current: null, waiting: [await detail(b, rain)], missed: [missed] })
+  assert.deepEqual(await arrivals(slot), { current: null, waiting: [doctorView(await detail(b, rain))], missed: [missed] })
   assert.deepEqual(await detail(a, grain), missed)
   expect(await miss(rain, oldMiss), 409)
   expect(await call(slot, oldMiss.requestId), 409)
@@ -121,7 +122,7 @@ async function firstRound(data, concurrent) {
   const returned = expect(responses[0], 200)
   for (const response of responses) assert.deepEqual(expect(response, 200), returned)
   assert.equal(returned.queue.checkedInAt, missed.queue.checkedInAt)
-  assert.deepEqual(expect(await miss(grain, oldMiss), 200), returned)
+  assert.deepEqual(expect(await miss(grain, oldMiss), 200), doctorView(returned))
   assert.deepEqual(expect(await post(`${patientPath}/${grain}/check-in`, a), 200), returned)
   assert.equal(history(slot), ['CALL_NEXT','MISS','REQUEUE'].map((action, i) =>
     `${grain}\t1\t${action}\t${date} 09:0${i}:00.000000`).join('\n'))

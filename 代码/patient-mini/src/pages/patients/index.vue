@@ -100,7 +100,7 @@
       <notification-list v-if="section === 'inbox'" :token="token" @expired="signOut" @open="showAppointments" />
       <template v-if="section === 'appointments'">
         <view v-if="bookingNotice" class="notice" role="status">{{ bookingNotice }}</view>
-        <appointment-list :key="sessionVersion + ':' + appointmentId" :initial-id="appointmentId" :token="token" :resume="resume"
+        <appointment-list :key="sessionVersion + ':' + appointmentId" :initial-id="appointmentId" :token="token" :resume="resume" :visible="visible"
                           @pending-detail="rememberPending"
                           @expired="signOut" @reselect="showSlots()" @cancel-start="bookingNotice = ''" />
       </template>
@@ -157,7 +157,7 @@
 <script setup>
 import ClinicIcon from './ClinicIcon.vue'
 import { computed, ref, watch } from 'vue'
-import { onLoad, onShow } from '@dcloudio/uni-app'
+import { onLoad, onShow, onHide } from '@dcloudio/uni-app'
 import { addPatient, bookAppointment, demoEnabled, joinWaitlist, listPatients, login } from '../../api'
 import WaitlistList from './WaitlistList.vue'
 import { newRequestId } from '../../requestId'
@@ -194,7 +194,9 @@ const bookingError = ref('')
 const bookingNotice = ref('')
 const appointmentId = ref(0)
 const resume = ref(0)
-onShow(() => { resume.value++ })
+const visible = ref(true)
+onHide(() => { visible.value = false })
+onShow(() => { visible.value = true; resume.value++ })
 const slotNotice = ref('')
 // 同一排班和就诊人的未决提交共用一个请求键，换人或换排班会使用另一项。
 const pendingBookings = new Map()

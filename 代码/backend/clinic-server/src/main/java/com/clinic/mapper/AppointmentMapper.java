@@ -16,11 +16,13 @@ import java.util.List;
 
 /** 预约 SQL。联表查询为患者和医生页面提供姓名、科室及时段。 */
 public interface AppointmentMapper {
-    String APPOINTMENTS = """
+    String COLUMNS = """
             SELECT a.id, a.patient_id, p.display_name AS patient_name, a.slot_id,
                    doctor.name AS doctor_name, d.name AS department_name,
                    s.service_date, s.period, a.status, a.attendance, s.closed_at IS NOT NULL AS ended,
                    q.queue_no, q.status AS queue_status, q.round_no, q.checked_in_at, q.sort_seq, a.cancelled_by, a.cancel_reason, a.cancelled_at, a.expires_at
+            """;
+    String TABLES = """
             FROM appointment a
             LEFT JOIN visit_queue q ON q.appointment_id = a.id
             JOIN patient_profile p ON p.id = a.patient_id
@@ -28,6 +30,15 @@ public interface AppointmentMapper {
             JOIN staff doctor ON doctor.id = s.doctor_id
             JOIN department d ON d.id = doctor.department_id
             """;
+    String APPOINTMENTS = COLUMNS + ", NULL AS ahead_count " + TABLES;
+    // 外层按登录账号限制，内层按全场候诊索引计数。两者共享同一个读快照。
+    String PATIENT_APPOINTMENTS = COLUMNS + """
+            , CASE WHEN q.status='WAITING' AND s.closed_at IS NULL THEN (
+                SELECT COUNT(*) FROM visit_queue ahead FORCE INDEX (idx_queue_head)
+                WHERE ahead.slot_id=q.slot_id AND ahead.status='WAITING'
+                  AND (ahead.sort_seq < q.sort_seq OR (ahead.sort_seq=q.sort_seq AND ahead.id < q.id))
+              ) END AS ahead_count
+            """ + TABLES;
 
     @Insert("""
             INSERT INTO appointment (owner_user_id, patient_id, slot_id, status, request_id, expires_at)
@@ -38,7 +49,7 @@ public interface AppointmentMapper {
                 @Param("status") String status, @Param("expiresAt") java.time.LocalDateTime expiresAt);
 
     // 按账号和请求键取回预约，和数据库的幂等唯一索引对应。
-    @Select(APPOINTMENTS + " WHERE a.owner_user_id = #{ownerUserId} AND a.request_id = #{requestId}")
+    @Select(PATIENT_APPOINTMENTS + " WHERE a.owner_user_id = #{ownerUserId} AND a.request_id = #{requestId}")
     @Results(id = "appointment")
     @ConstructorArgs({
             @Arg(column = "id", javaType = long.class, id = true),
@@ -57,6 +68,7 @@ public interface AppointmentMapper {
             @Arg(column = "round_no", javaType = Integer.class),
             @Arg(column = "checked_in_at", javaType = java.time.LocalDateTime.class),
             @Arg(column = "sort_seq", javaType = Long.class),
+            @Arg(column = "ahead_count", javaType = Integer.class),
             @Arg(column = "cancelled_by", javaType = String.class),
             @Arg(column = "cancel_reason", javaType = String.class),
             @Arg(column = "cancelled_at", javaType = java.time.LocalDateTime.class),
@@ -64,12 +76,12 @@ public interface AppointmentMapper {
     })
     Appointment findByRequest(@Param("ownerUserId") long ownerUserId, @Param("requestId") String requestId);
 
-    @Select(APPOINTMENTS + " WHERE a.owner_user_id = #{ownerUserId} ORDER BY a.created_at DESC, a.id DESC")
+    @Select(PATIENT_APPOINTMENTS + " WHERE a.owner_user_id = #{ownerUserId} ORDER BY a.created_at DESC, a.id DESC")
     @ResultMap("appointment")
     List<Appointment> listByOwner(long ownerUserId);
 
     // 把患者归属放进 SQL，避免根据预约 ID 读到别人的记录。
-    @Select(APPOINTMENTS + " WHERE a.id = #{id} AND a.owner_user_id = #{ownerUserId}")
+    @Select(PATIENT_APPOINTMENTS + " WHERE a.id = #{id} AND a.owner_user_id = #{ownerUserId}")
     @ResultMap("appointment")
     Appointment findByOwner(@Param("id") long id, @Param("ownerUserId") long ownerUserId);
 

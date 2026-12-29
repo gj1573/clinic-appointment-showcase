@@ -14,16 +14,16 @@ public record Appointment(long id, long patientId, String patientName, long slot
                           String cancelledBy, String cancelReason, OffsetDateTime cancelledAt,
                           OffsetDateTime expiresAt, OffsetDateTime serverNow, boolean canCheckIn) {
     public record Ticket(int number, String status, int round, OffsetDateTime checkedInAt,
-                         @com.fasterxml.jackson.annotation.JsonIgnore long sortSeq) {}
+                         @com.fasterxml.jackson.annotation.JsonIgnore long sortSeq, Integer aheadCount) {}
 
     // LEFT JOIN 为空时保留 null，尤其是升级前已接诊的预约。
     public Appointment(long id, long patientId, String patientName, long slotId, String doctorName,
                        String departmentName, LocalDate date, SlotPeriod period, String status,
                        String attendance, boolean ended, Integer number, String queueStatus, Integer round, LocalDateTime checkedInAt,
-                       Long sortSeq, String cancelledBy, String cancelReason, LocalDateTime cancelledAt, LocalDateTime expiresAt) {
+                       Long sortSeq, Integer aheadCount, String cancelledBy, String cancelReason, LocalDateTime cancelledAt, LocalDateTime expiresAt) {
         this(id, patientId, patientName, slotId, doctorName, departmentName, date, period, status, attendance, ended,
                 number == null ? null : new Ticket(number, queueStatus, round,
-                        checkedInAt.atZone(SlotPeriod.HOSPITAL_ZONE).toOffsetDateTime(), sortSeq), cancelledBy, cancelReason,
+                        checkedInAt.atZone(SlotPeriod.HOSPITAL_ZONE).toOffsetDateTime(), sortSeq, aheadCount), cancelledBy, cancelReason,
                 cancelledAt == null ? null : cancelledAt.atZone(SlotPeriod.HOSPITAL_ZONE).toOffsetDateTime(),
                 expiresAt == null ? null : expiresAt.atZone(SlotPeriod.HOSPITAL_ZONE).toOffsetDateTime(), null, false);
     }
@@ -49,9 +49,13 @@ public record Appointment(long id, long patientId, String patientName, long slot
         boolean pending = "PENDING".equals(status);
         boolean closed = ended || !now.isBefore(endsAt().toInstant());
         boolean checkIn = "BOOKED".equals(status) && queue == null && !closed && !now.isBefore(startsAt().toInstant());
-        if (!pending && closed == ended && checkIn == canCheckIn) return this;
+        Ticket ticket = queue;
+        if (closed && queue != null && queue.aheadCount() != null) {
+            ticket = new Ticket(queue.number(), queue.status(), queue.round(), queue.checkedInAt(), queue.sortSeq(), null);
+        }
+        if (!pending && closed == ended && checkIn == canCheckIn && ticket == queue) return this;
         return new Appointment(id, patientId, patientName, slotId, doctorName, departmentName,
-                date, period, status, attendance, closed, queue, cancelledBy, cancelReason, cancelledAt,
+                date, period, status, attendance, closed, ticket, cancelledBy, cancelReason, cancelledAt,
                 expiresAt, pending ? now.atZone(SlotPeriod.HOSPITAL_ZONE).toOffsetDateTime() : null, checkIn);
     }
 }

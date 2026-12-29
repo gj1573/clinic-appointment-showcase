@@ -8,12 +8,12 @@ export const baseUrl = (import.meta.env.VITE_CLINIC_API_BASE || defaultBaseUrl).
 export const demoEnabled = import.meta.env.VITE_CLINIC_DEMO === 'true'
 
 // 统一附带令牌并解析业务响应，保留 HTTP 状态供页面识别权限、冲突和拥塞。
-function request(path, { method = 'GET', data, token } = {}) {
+function request(path, { method = 'GET', data, token, track } = {}) {
   const header = { 'Content-Type': 'application/json' }
   if (token) header.Authorization = 'Bearer ' + token
 
   return new Promise((resolve, reject) => {
-    uni.request({
+    const task = uni.request({
       url: baseUrl + path,
       method,
       data,
@@ -33,6 +33,7 @@ function request(path, { method = 'GET', data, token } = {}) {
         reject(new Error(timedOut ? '请求超时，请重试' : '无法连接门诊服务，请检查网络后重试'))
       }
     })
+    track?.(task)
   })
 }
 
@@ -60,8 +61,8 @@ export function bookAppointment(token, data) {
   return request('/api/user/appointments', { token, method: 'POST', data })
 }
 
-export function listAppointments(token) {
-  return request('/api/user/appointments', { token })
+export function listAppointments(token, track) {
+  return request('/api/user/appointments', { token, track })
 }
 
 export function joinWaitlist(token, data) {
@@ -88,8 +89,8 @@ export function cancelAppointment(token, id) {
   return request(`/api/user/appointments/${id}/cancel`, { token, method: 'POST' })
 }
 
-export function appointmentDetail(token, id) {
-  return request(`/api/user/appointments/${id}`, { token })
+export function appointmentDetail(token, id, track) {
+  return request(`/api/user/appointments/${id}`, { token, track })
 }
 
 export function checkIn(token, id) {

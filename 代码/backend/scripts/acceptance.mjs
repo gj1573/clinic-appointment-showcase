@@ -30,6 +30,11 @@ const patientPath = '/api/user/appointments'
 const doctorPath = '/api/doctor/appointments'
 const fixture = randomUUID().slice(0, 8)
 
+// 医生按 waiting 数组排列，个人前方人数仅在患者查询中计算。
+export function doctorView(row) {
+  return row.queue ? { ...row, queue: { ...row.queue, aheadCount: null } } : row
+}
+
 function mysql(query) {
   return execFileSync(mysqlExe, [...mysqlArgs, '-e', query], { encoding: 'utf8', windowsHide: true }).trim().replaceAll('\r\n', '\n')
 }

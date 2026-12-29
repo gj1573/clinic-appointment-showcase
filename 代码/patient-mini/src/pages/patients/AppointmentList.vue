@@ -11,7 +11,7 @@
     <view v-if="actionError" class="error" role="alert">{{ actionError }}</view>
     <view v-if="notice" class="notice" role="status">{{ notice }}</view>
     <view v-if="loading" class="card empty">正在查询预约…</view>
-    <view v-else-if="error" class="error">{{ error }}</view>
+    <view v-else-if="error" class="error" role="alert">预约更新失败，{{ error }}</view>
     <template v-else>
       <view v-if="!appointments.length" class="card empty">
         <view class="symbol"><clinic-icon name="appointments" :size="32" /></view>
@@ -67,10 +67,11 @@
             <text>候诊号 {{ appointment.queue.number }}</text>
             <text>{{ appointment.ended && appointment.status === 'BOOKED' ? '收诊时 · ' : '' }}{{ label(appointment) }}</text>
           </view>
+          <view v-if="waiting(appointment)" class="ahead" role="status">{{ aheadText(appointment.queue.aheadCount) }}</view>
           <view v-if="detailId" class="muted">
             签到时间 {{ appointment.queue.checkedInAt.slice(11, 19) }} · 第 {{ appointment.queue.round }} 轮
           </view>
-          <view v-if="detailId && (!appointment.ended || appointment.status === 'SEEN')" class="muted">
+          <view v-if="detailId && !waiting(appointment) && (!appointment.ended || appointment.status === 'SEEN')" class="muted">
             {{ hints[appointment.queue.status] }}
           </view>
           <button v-if="detailId && !appointment.ended && appointment.queue.status === 'MISSED'" class="primary retry"
@@ -105,7 +106,7 @@ import { newRequestId } from '../../requestId'
 import { watchVisits } from '../../visitSocket'
 
 // 查询当前账号的预约、展示业务状态，并发起取消。
-const props = defineProps({ token: { type: String, required: true }, initialId: Number, resume: Number })
+const props = defineProps({ token: { type: String, required: true }, initialId: Number, resume: Number, visible: Boolean })
 const emit = defineEmits(['expired', 'cancel-start', 'reselect', 'pending-detail'])
 const appointments = ref([])
 const loading = ref(true)
@@ -133,31 +134,46 @@ function summary(row) {
   return row.ended && row.status === 'BOOKED' ? '已收诊' : statusLabel[row.status]
 }
 const hints = {
-  WAITING: '请留意叫号，刷新查看进度', CALLED: '请前往诊室',
+  CALLED: '请前往诊室',
   MISSED: '您错过了本轮叫号。到达诊室后可重新排队，保留原候诊号，排在当前队尾。',
   IN_SERVICE: '医生已开始接诊', COMPLETED: '本次就诊已结束'
 }
 const label = row => statusLabel[row.queue?.status || row.status]
+const waiting = row => !row.ended && row.queue?.status === 'WAITING'
+function aheadText(count) {
+  if (!Number.isInteger(count) || count < 0) return '前方人数暂不可用，请刷新重试'
+  return count === 0 ? '前方无人等待，请留意叫号' : `前方还有 ${count} 人等待`
+}
 let version = 0
 // 组件卸载后忽略尚未返回的查询和取消回调。
 let active = true
 
-let timer, disconnect, deferred = false
+let timer, poll, task, disconnect, deferred = false
 const connection = ref('正在连接实时服务…')
+function stopReading() {
+  ++version
+  clearInterval(timer)
+  clearTimeout(poll)
+  task?.abort()
+  task = null
+}
 function sync(id) {
-  if (!active || (id && detailId.value && id !== detailId.value)) return
+  if (!active || !props.visible || (id && detailId.value && id !== detailId.value)) return
   if (busyId.value !== null) deferred = true
-  else refresh()
+  else refresh(false)
 }
 onMounted(() => {
   refresh()
   disconnect = watchVisits(props.token, sync, value => { connection.value = value })
 })
-watch(() => props.resume, () => sync())
+watch([() => props.visible, () => props.resume], () => {
+  if (props.visible) sync()
+  else stopReading()
+})
 watch(busyId, value => {
   if (value === null && deferred) sync()
 })
-onUnmounted(() => { active = false; disconnect?.(); clearInterval(timer) })
+onUnmounted(() => { active = false; disconnect?.(); stopReading() })
 
 // 设备只负责显示剩余时间。到点重查同一预约，不在本地修改状态或发起新占号。
 function display(result) {
@@ -180,29 +196,40 @@ function display(result) {
 
 function open(id) {
   if (busyId.value !== null) return
-  if (detailId.value !== id) uni.pageScrollTo({ scrollTop: 0, duration: 0 })
+  if (detailId.value !== id) {
+    appointments.value = []
+    uni.pageScrollTo({ scrollTop: 0, duration: 0 })
+  }
   detailId.value = id
   actionError.value = notice.value = ''
   refresh()
 }
 
-async function refresh() {
+async function refresh(showLoading = true) {
+  if (!active || !props.visible) return
   deferred = false
-  clearInterval(timer)
-  const request = ++version
-  loading.value = true
+  // 切页、推送或重连可取代慢请求。先取消，再用版本拦截已进入回调队列的旧响应。
+  stopReading()
+  const request = version
+  const track = current => { task = current }
+  loading.value = showLoading || loading.value || !!error.value
   error.value = ''
   try {
     const result = detailId.value
-      ? [await appointmentDetail(props.token, detailId.value)].filter(Boolean)
-      : await listAppointments(props.token)
+      ? [await appointmentDetail(props.token, detailId.value, track)].filter(Boolean)
+      : await listAppointments(props.token, track)
     if (active && request === version) display(result)
   } catch (failure) {
     if (!active || request !== version) return
     if (failure.status === 401) emit('expired', failure.message)
     else error.value = failure.message
   } finally {
-    if (request === version) loading.value = false
+    if (request === version) {
+      task = null
+      loading.value = false
+      // 他人出队不会触发本账号推送。整页共享一个定时器，失败保留重试入口。
+      if (appointments.value.some(waiting)) poll = setTimeout(() => sync(), 10000)
+    }
   }
 }
 
@@ -321,6 +348,7 @@ async function submitCancellation(id) {
   border-radius: 13px;
 }
 .ticket .summary { margin-bottom: 0; }
+.ahead { margin-top: 10px; font-weight: 600; }
 .ticket .muted { color: #506687; }
 .pending { color: #a3530c; background: #fff5e5; }
 @media (max-width: 370px) {

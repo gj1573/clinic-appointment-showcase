@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import {
   requireSandbox, mysql, get, post, expect, snapshot, setClock, locked, waitForLocks, bookConfirmed,
-  nextDate, followingDay, staff, patient, fixture, db, patientPath, doctorPath, cancel, see, queue, report
+  nextDate, followingDay, staff, patient, fixture, db, patientPath, doctorPath, cancel, see, queue, report, doctorView
 } from './acceptance.mjs'
 
 requireSandbox('04')
@@ -36,7 +36,7 @@ const callNext = (slot, doctor = doctorA) =>
 const arrivals = async slot => expect(await get(`/api/doctor/slots/${slot.id}/queue`, doctorA.token), 200)
 async function callFirst(slot, row, doctor = doctorA) {
   const called = expect(await callNext(slot, doctor), 200)
-  assert.deepEqual(called, { ...row, queue: { ...row.queue, status: 'CALLED' } })
+  assert.deepEqual(called, { ...row, queue: { ...row.queue, status: 'CALLED', aheadCount: null } })
   return { ...called, status: 'SEEN', queue: { ...called.queue, status: 'IN_SERVICE' } }
 }
 
@@ -124,7 +124,7 @@ setClock(d2Date, '09:00:00')
 assert.deepEqual(await arrivals(d2am), { current: null, waiting: [], missed: [] })
 const arrived = expect(await checkIn(own.id), 200)
 assert.equal(arrived.queue.status, 'WAITING')
-assert.deepEqual((await arrivals(d2am)).waiting, [arrived])
+assert.deepEqual((await arrivals(d2am)).waiting, [doctorView(arrived)])
 const inService = await callFirst(d2am, arrived)
 const seen = await see(doctorA.token, own.id)
 assert.deepEqual(expect(seen, 200), inService)

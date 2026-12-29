@@ -91,6 +91,8 @@ jobs:
         run: node scripts/run-ch11.mjs --web
       - name: L1–L3 WebSocket recovery, cache rebuild and F/G with Redis
         run: node scripts/verify-ch12.mjs
+      - name: Patient queue counts, access checks and browser refresh
+        run: node scripts/verify-ch19.mjs
       - name: M1–M2 visit reminders, delivery recovery and suspension regression
         run: node scripts/verify-ch13.mjs
       - name: N1–N5 waitlist allocation, suspension and expiry regression
