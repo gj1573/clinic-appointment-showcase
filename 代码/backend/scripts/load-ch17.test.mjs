@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { gzipSync } from 'node:zlib'
-import { classify, http, loadOptions } from './load-ch17.mjs'
+import { classify, http, loadOptions, readHealth } from './load-ch17.mjs'
 import { summarize } from './summarize-ch17.mjs'
 
 test('guards reject unsafe targets and levels before starting services', () => {
@@ -17,6 +17,18 @@ test('guards reject unsafe targets and levels before starting services', () => {
     assert.throws(() => loadOptions(['--chapter17', option]))
   }
   assert.deepEqual(loadOptions(['--chapter17', '--mode=full']).levels, [1, 5, 10, 20, 50])
+})
+
+test('short smoke checks the final drained interval and full mode stops on consecutive bad intervals', () => {
+  const smoke = readHealth(loadOptions([]))
+  assert.equal(smoke(100, 0), false)
+  assert.equal(smoke(100, 1, true), true)
+  const full = readHealth(loadOptions(['--mode=full']))
+  assert.equal(full(100, 6), false)
+  assert.equal(full(100, 5), false)
+  assert.equal(full(100, 6), false)
+  assert.equal(full(10, 1, true), true)
+  assert.equal(readHealth(loadOptions(['--mode=full']))(1, 1, true), true)
 })
 
 test('write results distinguish slot conflicts, rate admission and unrelated failures', () => {
@@ -72,9 +84,43 @@ test('summary excludes warmup, counts timeouts and keeps rounds and result group
     assert.equal(first.groups.timeout.p99, 1000)
     assert.deepEqual([first.count, first.rps, first.anomalyRate], [4, 4, .25])
     assert.equal(second.groups.success.p50, 9)
+    writeFileSync(samplesPath, gzipSync(rows([sample(1, true, 2)])))
+    await assert.rejects(summarize(dir), /请求数与采样窗口不一致/)
   } finally {
     unlinkSync(windowsPath)
     unlinkSync(samplesPath)
+    rmdirSync(dir)
+  }
+})
+
+test('a missing batch invalidates a completed run and marks an interrupted round incomplete', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'clinic17-partial-'))
+  const run = 'partial'
+  const key = { run, scenario: 'write', level: 1, round: 1 }
+  const writes = [0, 1].map(batch => ({
+    ...key, batch, warmup: batch === 0, durationMs: 12, count: 1, complete: true
+  }))
+  const windows = [...writes.map(row => ({ ...row, scenario: 'read', batch: null })), ...writes]
+  const jsonl = rows => rows.map(row => JSON.stringify(row) + '\n').join('')
+  const config = loadOptions(['--levels=1', '--batches=2'])
+  const status = outcome => writeFileSync(join(dir, 'status.json'), JSON.stringify({ run, outcome }))
+  try {
+    writeFileSync(join(dir, 'environment.json'), JSON.stringify({ run, config }))
+    writeFileSync(join(dir, 'windows.jsonl'), jsonl(windows))
+    writeFileSync(join(dir, 'samples.jsonl.gz'), gzipSync(jsonl(windows.map(row => ({
+      ...row, result: 'success', anomaly: false
+    })))))
+    status('failed')
+    const [read, round] = await summarize(dir)
+    assert.equal(read.complete, true)
+    assert.equal(round.complete, false)
+    assert.equal(round.count, 1)
+    status('complete')
+    await assert.rejects(summarize(dir), /缺少完整采样窗口/)
+  } finally {
+    for (const file of ['environment.json', 'status.json', 'windows.jsonl', 'samples.jsonl.gz']) {
+      unlinkSync(join(dir, file))
+    }
     rmdirSync(dir)
   }
 })

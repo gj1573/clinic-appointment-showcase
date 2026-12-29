@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { createReadStream, readFileSync, writeFileSync } from 'node:fs'
+import { createReadStream, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
@@ -13,6 +13,38 @@ function percentile(sorted, p) {
 
 const roundKey = row => JSON.stringify([row.run, row.scenario, row.level, row.round])
 const windowKey = row => JSON.stringify([roundKey(row), row.warmup, row.batch])
+
+// 已中止的运行也能复算已收样本，但不能把抢号前几批当作完整一轮。
+function checkPlan(directory, byWindow, rounds) {
+  const read = name => JSON.parse(readFileSync(join(directory, name), 'utf8'))
+  const { run, config } = read('environment.json')
+  const status = read('status.json')
+  assert.equal(status.run, run, '运行标识不匹配')
+  const remaining = new Set(byWindow.keys())
+  for (const scenario of ['read', 'write']) {
+    for (const level of config.levels) {
+      for (let round = 1; round <= config.rounds; round++) {
+        const key = { run, scenario, level, round }
+        const entry = rounds.get(roundKey(key))
+        const readOnly = scenario === 'read'
+        const total = readOnly ? 2 : config.warmupBatches + config.batches
+        for (let i = 0; i < total; i++) {
+          const warmup = readOnly ? i === 0 : i < config.warmupBatches
+          const id = windowKey({ ...key, warmup, batch: readOnly ? null : i })
+          const row = byWindow.get(id)?.row
+          remaining.delete(id)
+          if (!row?.complete) {
+            assert.notEqual(status.outcome, 'complete', '已完成的运行缺少完整采样窗口')
+            if (entry) entry.complete = false
+          } else {
+            assert.ok(readOnly ? row.count > 0 : row.count === level, '窗口发出数与负载计划不符')
+          }
+        }
+      }
+    }
+  }
+  assert.equal(remaining.size, 0, '存在计划外窗口')
+}
 
 export async function summarize(directory) {
   const windows = readFileSync(join(directory, 'windows.jsonl'), 'utf8').trim().split('\n')
@@ -39,6 +71,7 @@ export async function summarize(directory) {
     entry.batches++
     entry.complete &&= row.complete
   }
+  if (existsSync(join(directory, 'environment.json'))) checkPlan(directory, byWindow, rounds)
   const source = createReadStream(join(directory, 'samples.jsonl.gz'))
   const decoded = createGunzip()
   source.on('error', error => decoded.destroy(error))

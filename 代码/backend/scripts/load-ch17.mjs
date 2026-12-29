@@ -170,6 +170,20 @@ async function mysqlMetrics(mysql) {
     slotPrimaryWaiters: Number(rows[4][0]) }
 }
 
+// 在排空在途请求后也检查尾窗。短冒烟必须逐条成功，不能等第二个整秒。
+export function readHealth({ mode, stop }) {
+  let consecutive = 0
+  let successes = 0
+  let failed = false
+  return (finished, anomalies, final = false) => {
+    successes += finished - anomalies
+    consecutive = finished && anomalies / finished > stop.anomalyRateGreaterThan ? consecutive + 1 : 0
+    failed ||= consecutive >= stop.consecutiveWindows || (mode === 'smoke' && anomalies > 0)
+      || (final && !successes)
+    return failed
+  }
+}
+
 export async function runLoad(config, env) {
   const { out, db, jwt, demo, sql, mysql, apiPid, mysqlPid } = env
   const origin = performance.now()
@@ -227,7 +241,8 @@ export async function runLoad(config, env) {
       appendFileSync(path('samples.jsonl.gz'), gzipSync(samples.map(row => JSON.stringify(row)).join('\n') + '\n',
         { level: 1 }))
     }
-    line('windows.jsonl', { ...key, ...window, count: samples.length })
+    line('windows.jsonl', { ...key, ...window })
+    assert.equal(samples.length, window.count, '发出数与收回样本数不符')
   }
 
   async function readWindow(key, lengthMs, baseline, token, target, agent) {
@@ -238,18 +253,19 @@ export async function runLoad(config, env) {
     let cutoff = deadline
     let contentMismatch = false
     let unhealthy = false
-    let abnormalWindows = 0
+    const checkHealth = readHealth(config)
+    let issued = 0
     let finished = 0
     let anomalies = 0
     const stop = () => { cutoff = Math.min(cutoff, now()) }
-    const threshold = setInterval(() => {
-      abnormalWindows = finished && anomalies / finished > errorLimit ? abnormalWindows + 1 : 0
-      line('health.jsonl', { ...key, offsetMs: now(), finished, anomalies })
-      unhealthy ||= abnormalWindows >= 2
+    const checkInterval = (final = false) => {
+      unhealthy = checkHealth(finished, anomalies, final)
+      line('health.jsonl', { ...key, offsetMs: now(), finished, anomalies, final, unhealthy })
       if (unhealthy || interrupted) stop()
       finished = 0
       anomalies = 0
-    }, readWindowMs)
+    }
+    const threshold = setInterval(checkInterval, config.stop.windowMs)
     let inFlightMetrics = Promise.resolve()
     let sampling = false
     const observation = setInterval(() => {
@@ -261,6 +277,7 @@ export async function runLoad(config, env) {
     try {
       await Promise.all(Array.from({ length: key.level }, async (_, index) => {
         while (now() < cutoff && !interrupted) {
+          issued++
           const { sample, body } = await measure({ ...key, client: index + 1 }, target,
             { scenario: 'read', baseline }, { token, agent })
           samples.push(sample)
@@ -275,14 +292,15 @@ export async function runLoad(config, env) {
         }
       }))
       drainedAt = now()
+      checkInterval(true)
     } finally {
       clearInterval(threshold)
       clearInterval(observation)
       await inFlightMetrics
     }
-    const complete = cutoff === deadline && !interrupted && !unhealthy
+    const complete = cutoff === deadline && !interrupted && !unhealthy && !contentMismatch
     const stoppedAt = Math.min(cutoff, interruptedAt)
-    save(key, samples, { offsetMs: start, durationMs: stoppedAt - start,
+    save(key, samples, { count: issued, offsetMs: start, durationMs: stoppedAt - start,
       drainMs: Math.max(0, drainedAt - stoppedAt), complete: complete && samples.length > 0 })
     assert.ok(samples.length, '读阶段没有收到客户端样本')
     assert.ok(!contentMismatch, 'Q1/Q2 排班内容断言失败，见 diagnostics.jsonl')
@@ -414,7 +432,7 @@ export async function runLoad(config, env) {
             ].map(String), '获胜人、状态或占号核账失败')
             complete = true
           } finally {
-            save(key, samples, { offsetMs: started, durationMs, prepMs, auditMs: now() - audit, complete })
+            save(key, samples, { count: payloads.length, offsetMs: started, durationMs, prepMs, auditMs: now() - audit, complete })
             await latestMetrics
           }
         }
