@@ -30,8 +30,9 @@ for (const key in env) if (/^(CLINIC_|MYSQL_|SPRING_|VITE_CLINIC_)/i.test(key)) 
 const chapter12 = process.argv.includes('--chapter12')
 const chapter13 = process.argv.includes('--chapter13')
 const chapter14 = process.argv.includes('--chapter14')
+const chapter15 = process.argv.includes('--chapter15')
 const combined = chapter12 && !process.argv.includes('--push') && !process.argv.includes('--cache')
-const web = process.argv.includes('--web') || combined || chapter13 || chapter14
+const web = process.argv.includes('--web') || combined || chapter13 || chapter14 || chapter15
 const cache = chapter12 && !process.argv.includes('--push')
 const mysqlPort = web ? 13612 : 13611, redisPort = 16611, port = web ? 18611 : 18613
 const jar = join(work,'clinic.jar')
@@ -89,7 +90,7 @@ const snapshot = `SELECT s.id,s.capacity,s.remaining,a.id,a.status,q.queue_no,q.
  LEFT JOIN notification n ON n.event_id=e.id ORDER BY s.id,a.id;`
 let daemon, group, ctx, api, extraApi, db
 async function database() {
-  for (const p of [mysqlPort,port,...(web?[15611,15612]:[port+1]),...(chapter14?[port+1]:[]),...(selected('K4') || cache?[redisPort]:[])]) {
+  for (const p of [mysqlPort,port,...(web?[15611,15612]:[]),...(!web || chapter14 || chapter15?[port+1]:[]),...(selected('K4') || cache?[redisPort]:[])]) {
     const server=createServer().listen(p,'127.0.0.1')
     await once(server,'listening')
     server.close()
@@ -112,7 +113,7 @@ async function database() {
 async function prepare(name,ch,legacy=false) {
   group=name
   db='clinic_ch'+ch+'_k11_'+name.toLowerCase()
-  assert.match(db,/^clinic_ch(0[4-9]|1[01234])_k11_[a-z0-9]+$/)
+  assert.match(db,/^clinic_ch(0[4-9]|1[0-5])_k11_[a-z0-9]+$/)
   const clock=join(work,db+'.txt')
   writeFileSync(clock,ch==='08'?'2035-01-02T10:00:00+08:00':'2035-01-01T08:30:00+08:00')
   ctx={...env,CLINIC_TEST_GROUP:group,CLINIC_TEST_TRACE:join(out,group+'.jsonl'),
@@ -139,10 +140,13 @@ async function prepare(name,ch,legacy=false) {
 async function launch({second=false,demoOn=true,confirm=true,limit=0,initial=0}={}) {
   const p=port+Number(second)
   const system=['C','C2','K4'].includes(group)
-  const args=system?['-jar',jar]:['-Dloader.path=target/test-classes/','-Dloader.main=com.clinicacceptance.Chapter04Application','-cp',jar,'org.springframework.boot.loader.PropertiesLauncher']
+  const controlled=group==='O'
+  const main=controlled?'Chapter15Application':'Chapter04Application'
+  const args=system?['-jar',jar]:['-Dloader.path=target/test-classes/','-Dloader.main=com.clinicacceptance.'+main,'-cp',jar,'org.springframework.boot.loader.PropertiesLauncher']
   const clock=ctx.CLINIC_TEST_CLOCK_FILE
-  if(second && !system) writeFileSync(clock+'.second',readFileSync(clock))
-  const conf={...env,CLINIC_TEST_CLOCK_FILE:second?clock+'.second':clock,CLINIC_PORT:String(p),
+  const separateClock=second && !system && !controlled
+  if(separateClock) writeFileSync(clock+'.second',readFileSync(clock))
+  const conf={...env,CLINIC_TEST_CLOCK_FILE:separateClock?clock+'.second':clock,CLINIC_PORT:String(p),
     CLINIC_DB_URL:`jdbc:mysql://127.0.0.1:${mysqlPort}/${db}?connectionTimeZone=Asia%2FShanghai`,
     CLINIC_DB_USER:'app',CLINIC_DB_PASSWORD:app,CLINIC_DEMO_ENABLED:String(demoOn),CLINIC_DEMO_PASSWORD:demo,
     CLINIC_CONFIRMATION_ENABLED:String(confirm),CLINIC_JWT_SECRET:jwt,CLINIC_STAFF_ORIGIN:'http://localhost:15611',
@@ -150,7 +154,9 @@ async function launch({second=false,demoOn=true,confirm=true,limit=0,initial=0}=
     CLINIC_REMINDER_DELAY_MS:group==='M'?'300':'2000',CLINIC_REMINDER_BATCH_SIZE:group==='M'?'2':'50',
     CLINIC_EXPIRY_BATCH_SIZE:'3',CLINIC_EXPIRY_DELAY_MS:'500',CLINIC_BOOKING_REDIS_LIMIT:String(limit),
     CLINIC_REDIS_PORT:String(redisPort),CLINIC_BOOKING_REDIS_KEY_PREFIX:db,
-    CLINIC_VISIT_CACHE_ENABLED:String(cache),CLINIC_VISIT_CACHE_PREFIX:db+':visits'}
+    CLINIC_VISIT_CACHE_ENABLED:String(cache),CLINIC_VISIT_CACHE_PREFIX:db+':visits',
+    ...(controlled ? {SERVER_ADDRESS:'127.0.0.1',CLINIC_NOTIFY_INITIAL_MS:'3600000',
+      CLINIC_EXPIRY_DELAY_MS:'3600000',CLINIC_REMINDER_MINUTES:'0'} : {})}
   if(!second) ctx.CLINIC_CONFIRMATION_ENABLED=String(confirm)
   const child=start('java',['-Dfile.encoding=UTF-8',...args],group+'-'+p+'.log',{cwd:join(backend,'clinic-server'),env:conf})
   if(second) extraApi=child
@@ -343,9 +349,24 @@ async function reminders() {
   await finish()
   await regression()
 }
+async function offerDelivery() {
+  await prepare('O','15')
+  await launch()
+  const baseline=process.argv.includes('--baseline')
+  if(!baseline) await previews()
+  Object.assign(process.env,ctx)
+  const {verifyOfferDelivery}=await import('./verify-ch15.mjs')
+  await verifyOfferDelivery({baseline,out,log:line=>log('O.txt',line+'\n'),startSecond:()=>launch({second:true}),
+    restart:async()=>{
+      await Promise.all([stop(api),stop(extraApi)])
+      await launch()
+    }})
+  await finish()
+}
 try {
   await database()
-  if(chapter14) await waitlist()
+  if(chapter15) await offerDelivery()
+  else if(chapter14) await waitlist()
   else if(chapter13) await reminders()
   else if(chapter12) await visits()
   else if(web) await browser()

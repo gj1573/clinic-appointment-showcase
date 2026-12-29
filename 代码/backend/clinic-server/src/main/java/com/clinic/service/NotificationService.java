@@ -41,18 +41,27 @@ public class NotificationService {
                 m.content(), m.sentAt().atZone(SlotPeriod.HOSPITAL_ZONE).toOffsetDateTime())).toList();
     }
 
-    // 一次只锁一个事件。进程退出时未提交的信件回滚，行锁随连接释放，无需清理领取标记。
+    private LocalDateTime now() {
+        return LocalDateTime.ofInstant(clock.instant(), SlotPeriod.HOSPITAL_ZONE);
+    }
+
+    // 每个事件独立提交。进程退出时未提交的信件回滚，行锁随连接释放。
     @Scheduled(fixedDelayString = "${CLINIC_NOTIFY_DELAY_MS:2000}", initialDelayString = "${CLINIC_NOTIFY_INITIAL_MS:0}")
     public void sendDue() {
-        var now = LocalDateTime.ofInstant(clock.instant(), SlotPeriod.HOSPITAL_ZONE);
-        for (var job : events.due(now)) {
+        var scannedAt = now();
+        for (var job : events.due(scannedAt)) {
             try {
                 tx.executeWithoutResult(status -> {
                     boolean reminder = "VISIT_REMINDER".equals(job.event());
-                    if (reminder && slots.lockById(job.slotId()) == null) return;
-                    if (events.claim(job.id(), job.attempts(), now) == null) return;
-                    var at = LocalDateTime.ofInstant(clock.instant(), SlotPeriod.HOSPITAL_ZONE);
+                    boolean offer = "WAITLIST_OFFER".equals(job.event());
+                    if (reminder || offer) {
+                        var locked = slots.lockById(job.slotId());
+                        if (reminder && locked == null) return;
+                    }
+                    if (events.claim(job.id(), job.attempts(), offer ? now() : scannedAt) == null) return;
+                    var at = now();
                     if (reminder && !reminders.prepare(job.id(), slots.findById(job.slotId()), at)) return;
+                    if (offer && !prepareOffer(job, at)) return;
                     if (events.deliver(job.id(), at) != 1 || events.sent(job.id()) != 1) {
                         throw new IllegalStateException("站内信写入行数异常");
                     }
@@ -67,9 +76,46 @@ public class NotificationService {
                     }
                 }
                 log.warn("{} 事件 {} 投递失败", job.event(), job.id(), failure);
-                var retry = LocalDateTime.ofInstant(clock.instant(), SlotPeriod.HOSPITAL_ZONE).plusMinutes(5);
+                var retry = now().plusMinutes(5);
                 events.failed(job.id(), job.attempts(), reason, retry);
             }
         }
+    }
+
+    // 已依次领取排班和事件行锁，读取该预留的当前资格。
+    private boolean prepareOffer(NotificationMapper.Job job, LocalDateTime at) {
+        if (events.delivered(job.id())) {
+            if (events.sent(job.id()) != 1) throw new IllegalStateException("候补通知补记行数异常");
+            return false;
+        }
+        String reason = offerSkipReason(job, at);
+        if (reason == null) return true;
+        if (events.skipOffer(job.id(), reason) != 1) throw new IllegalStateException("候补通知跳过行数异常");
+        return false;
+    }
+
+    private String offerSkipReason(NotificationMapper.Job job, LocalDateTime at) {
+        var slot = slots.findById(job.slotId());
+        var offer = events.offer(job.id(), job.slotId());
+        if (slot == null || offer == null || !offer.matches()) {
+            log.warn("候补预留通知事件 {} 关联不符", job.id());
+            return "候补预留关联不符";
+        }
+        if ("SUSPENDED".equals(slot.status())) return "排班已停诊";
+        if (!at.isBefore(slot.startsAt().toLocalDateTime())) return "排班已开诊";
+        if (!"OPEN".equals(slot.status()) || slots.closed(slot.id())) return "排班已关闭";
+        return switch (offer.appointmentStatus()) {
+            case "BOOKED", "SEEN" -> "预约已确认";
+            case "CANCELLED" -> "预约已取消";
+            case "EXPIRED" -> "预约已过期";
+            case "PENDING" -> {
+                if (!"OFFERED".equals(offer.waitlistStatus()) || offer.expiresAt() == null) {
+                    log.warn("候补预留通知事件 {} 状态或截止时间异常", job.id());
+                    yield "候补预留关联不符";
+                }
+                yield at.isBefore(offer.expiresAt()) ? null : "预留已到期";
+            }
+            default -> "预约已失效";
+        };
     }
 }

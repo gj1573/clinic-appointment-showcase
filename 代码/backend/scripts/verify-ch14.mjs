@@ -46,7 +46,12 @@ export async function verifyWaitlist({out,demo,log,restart}) {
     assert.fail(label+' 超时')
   }
   async function check(label,s,states,remaining) {
-    await wait(label+' 投递',()=>rows(s).every(r=>r[3]==='NULL'||(r[7]==='SENT'&&r[6]===r[8])))
+    // N 组刻意先完成正常投递，再推进状态。迟到跳过和零封由 O 组独立断言。
+    await wait(label+' 投递',()=>{
+      const offers=rows(s).filter(r=>r[3]!=='NULL')
+      assert.ok(offers.every(r=>r[7]!=='SKIPPED'),label+' 正常预留被跳过')
+      return offers.every(r=>r[7]==='SENT'&&r[6]===r[8])
+    })
     const data=rows(s), audit=snapshot(s)
     log(label+' 排班 '+s.id+' '+JSON.stringify(audit)+'\n'+data.map(r=>r.join('\t')).join('\n'))
     assert.equal(audit.remaining,remaining)

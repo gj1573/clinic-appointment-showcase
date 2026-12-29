@@ -59,6 +59,32 @@ public interface NotificationMapper {
             """)
     Long claim(@Param("id") long id, @Param("attempts") int attempts, @Param("now") LocalDateTime now);
 
+    record Offer(String appointmentStatus, LocalDateTime expiresAt, String waitlistStatus, boolean matches) {}
+
+    @Select("""
+            SELECT a.status AS appointment_status, a.expires_at, w.status AS waitlist_status,
+                   COALESCE(a.slot_id=e.slot_id AND w.slot_id=e.slot_id
+                     AND w.patient_id=a.patient_id AND w.owner_user_id=a.owner_user_id
+                     AND p.owner_user_id=a.owner_user_id AND e.recipient_id=a.owner_user_id, FALSE) AS matches
+            FROM notification_event e JOIN appointment a ON a.id=e.appointment_id
+            LEFT JOIN waitlist_entry w ON w.appointment_id=a.id
+            LEFT JOIN patient_profile p ON p.id=a.patient_id
+            WHERE e.id=#{id} AND e.slot_id=#{slotId} AND e.event='WAITLIST_OFFER'
+            """)
+    @ConstructorArgs({
+            @Arg(column = "appointment_status", javaType = String.class),
+            @Arg(column = "expires_at", javaType = LocalDateTime.class),
+            @Arg(column = "waitlist_status", javaType = String.class),
+            @Arg(column = "matches", javaType = boolean.class)
+    })
+    Offer offer(@Param("id") long id, @Param("slotId") long slotId);
+
+    @Update("""
+            UPDATE notification_event SET status='SKIPPED', last_error=#{reason}, next_retry_at=NULL
+            WHERE id=#{id} AND event='WAITLIST_OFFER' AND status IN ('PENDING','FAILED')
+            """)
+    int skipOffer(@Param("id") long id, @Param("reason") String reason);
+
     @Select("SELECT EXISTS(SELECT 1 FROM notification WHERE event_id=#{id})")
     boolean delivered(long id);
 
