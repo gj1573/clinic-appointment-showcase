@@ -10,10 +10,13 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { createServer } from 'node:net'
 import { once } from 'node:events'
 import { loadOptions, runLoad } from './load-ch17.mjs'
+import { queueOptions, runQueues } from './load-ch18.mjs'
 
 const scripts = import.meta.dirname
 const backend = resolve(scripts, '..')
-const load = process.argv.includes('--chapter17') ? loadOptions(process.argv.slice(2)) : null
+const chapter18 = process.argv.includes('--chapter18')
+const load = chapter18 ? queueOptions(process.argv.slice(2))
+  : process.argv.includes('--chapter17') ? loadOptions(process.argv.slice(2)) : null
 const work = mkdtempSync(join(tmpdir(), 'clinic11-'))
 const results = resolve(backend, '.local', 'evidence')
 mkdirSync(results, {recursive:true})
@@ -38,7 +41,7 @@ const combined = chapter12 && !process.argv.includes('--push') && !process.argv.
 const web = process.argv.includes('--web') || combined || chapter13 || chapter14 || chapter15
 const cache = chapter12 && !process.argv.includes('--push')
 const mysqlPort = load ? 13617 : web ? 13612 : 13611
-const redisPort = 16611, port = load ? 18617 : web ? 18611 : 18613
+const redisPort = chapter18 ? 16618 : 16611, port = load ? 18617 : web ? 18611 : 18613
 const jar = join(work,'clinic.jar')
 copyFileSync(join(backend,'clinic-server/target/clinic-server-1.0.0-SNAPSHOT.jar'),jar)
 const children = new Set()
@@ -94,7 +97,7 @@ const snapshot = `SELECT s.id,s.capacity,s.remaining,a.id,a.status,q.queue_no,q.
  LEFT JOIN notification n ON n.event_id=e.id ORDER BY s.id,a.id;`
 let daemon, group, ctx, api, extraApi, db
 async function database() {
-  for (const p of [mysqlPort,port,...(web?[15611,15612]:[]),...(!load && (!web || chapter14 || chapter15)?[port+1]:[]),...(selected('K4') || cache?[redisPort]:[])]) {
+  for (const p of [mysqlPort,port,...(chapter18?[port+1,redisPort]:[]),...(web?[15611,15612]:[]),...(!load && (!web || chapter14 || chapter15)?[port+1]:[]),...(selected('K4') || cache?[redisPort]:[])]) {
     const server=createServer().listen(p,'127.0.0.1')
     await once(server,'listening')
     server.close()
@@ -118,7 +121,7 @@ async function database() {
 async function prepare(name,ch,legacy=false) {
   group=name
   db='clinic_ch'+ch+'_k11_'+name.toLowerCase()
-  assert.match(db,load ? /^clinic_ch17_k11_q$/ : /^clinic_ch(0[4-9]|1[0-5])_k11_[a-z0-9]+$/)
+  assert.match(db,chapter18 ? /^clinic_ch18_k11_r$/ : load ? /^clinic_ch17_k11_q$/ : /^clinic_ch(0[4-9]|1[0-5])_k11_[a-z0-9]+$/)
   const clock=join(work,db+'.txt')
   writeFileSync(clock,ch==='08'?'2035-01-02T10:00:00+08:00':'2035-01-01T08:30:00+08:00')
   ctx={...env,CLINIC_TEST_GROUP:group,CLINIC_TEST_TRACE:join(out,group+'.jsonl'),
@@ -150,7 +153,7 @@ async function launch({second=false,demoOn=true,confirm=true,limit=0,initial=0}=
   const testClasses=load ? join(backend,'clinic-server','target','test-classes') : 'target/test-classes/'
   const args=system?['-jar',jar]:['-Dloader.path='+testClasses,'-Dloader.main=com.clinicacceptance.'+main,'-cp',jar,'org.springframework.boot.loader.PropertiesLauncher']
   const clock=ctx.CLINIC_TEST_CLOCK_FILE
-  const separateClock=second && !system && !controlled
+  const separateClock=second && !system && !controlled && !chapter18
   if(separateClock) writeFileSync(clock+'.second',readFileSync(clock))
   const conf={...env,CLINIC_TEST_CLOCK_FILE:separateClock?clock+'.second':clock,CLINIC_PORT:String(p),
     CLINIC_DB_URL:`jdbc:mysql://127.0.0.1:${mysqlPort}/${db}?connectionTimeZone=Asia%2FShanghai`,
@@ -160,7 +163,7 @@ async function launch({second=false,demoOn=true,confirm=true,limit=0,initial=0}=
     CLINIC_REMINDER_DELAY_MS:group==='M'?'300':'2000',CLINIC_REMINDER_BATCH_SIZE:group==='M'?'2':'50',
     CLINIC_EXPIRY_BATCH_SIZE:'3',CLINIC_EXPIRY_DELAY_MS:'500',CLINIC_BOOKING_REDIS_LIMIT:String(limit),
     CLINIC_REDIS_PORT:String(redisPort),CLINIC_BOOKING_REDIS_KEY_PREFIX:db,
-    CLINIC_VISIT_CACHE_ENABLED:String(cache),CLINIC_VISIT_CACHE_PREFIX:db+':visits',
+    CLINIC_VISIT_CACHE_ENABLED:String(chapter18 ? second : cache),CLINIC_VISIT_CACHE_PREFIX:db+':visits',
     ...(load ? {CLINIC_BIND_ADDRESS:'127.0.0.1', SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE:'10',
       CLINIC_NOTIFY_INITIAL_MS:'3600000', CLINIC_CLOSING_DELAY_MS:'3600000',
       CLINIC_EXPIRY_DELAY_MS:'3600000', CLINIC_REMINDER_MINUTES:'0'} : {}),
@@ -169,6 +172,7 @@ async function launch({second=false,demoOn=true,confirm=true,limit=0,initial=0}=
   if(!second) ctx.CLINIC_CONFIRMATION_ENABLED=String(confirm)
   const child=start('java',['-Dfile.encoding=UTF-8',...args],group+'-'+p+'.log',
     {cwd:load ? work : join(backend,'clinic-server'),env:conf})
+  if(chapter18) child.cacheEnabled=conf.CLINIC_VISIT_CACHE_ENABLED==='true'
   if(second) extraApi=child
   else api=child
   await wait(child,async()=>fetch('http://127.0.0.1:'+p+'/ready',{signal:AbortSignal.timeout(1500)}).then(r=>r.ok,()=>false))
@@ -324,10 +328,9 @@ async function visits() {
   Object.assign(process.env,ctx)
   const {verifyVisits}=await import('./verify-ch12.mjs')
   await verifyVisits({cache,combined,out,jwt,demo,redisPort,log:line=>log('L.txt',line+'\n'),
-    restart:async()=>{await stop(api);await launch({limit:4})},offline:()=>stop(redis)})
+    restart:async()=>{await stop(api);await launch({limit:4})},offline:()=>stop(redis),recover:startRedis})
   await finish()
   if(combined) {
-    await startRedis()
     await regression()
   }
 }
@@ -374,14 +377,24 @@ async function offerDelivery() {
   await finish()
 }
 async function performanceTest() {
-  await prepare('Q','17')
+  let redis
+  if(chapter18) {
+    await prepare('R','18')
+    redis=start('redis-server',['--bind','127.0.0.1','--port',String(redisPort),'--appendonly','no','--save',''],'redis.log')
+    await wait(redis,()=>/ready to accept connections/i.test(redis.output))
+  } else await prepare('Q','17')
   await launch({confirm:false})
+  if(chapter18) await launch({confirm:false,second:true})
   const javaVersion=spawnSync('java',['-version'],options)
   // Windows may start a supervising process, so use the server's own PID file.
   const mysqlPid=Number(readFileSync(join(work,'mysqld.pid'),'utf8').trim())
   assert.ok(Number.isSafeInteger(mysqlPid) && mysqlPid>0,'无效的 MySQL 服务进程号')
-  await runLoad(load,{
+  const execute=chapter18 ? runQueues : runLoad
+  await execute(load,{
     out, db, jwt, demo, apiPid:api.pid, mysqlPid, mysqlLauncherPid:daemon.pid,
+    ...(chapter18 ? {secondPid:extraApi.pid,redisPid:redis.pid,cacheSides:{A:api.cacheEnabled,B:extraApi.cacheEnabled},
+      redis:(...args)=>run('redis-cli',['-h','127.0.0.1','-p',String(redisPort),'--raw',...args.map(String)]),
+      setClock:value=>writeFileSync(ctx.CLINIC_TEST_CLOCK_FILE,value)} : {}),
     clock:readFileSync(ctx.CLINIC_TEST_CLOCK_FILE,'utf8'),
     sql:input=>sql(input,db),
     mysql:{port:mysqlPort, user:'checks', password:test},

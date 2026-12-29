@@ -11,8 +11,20 @@ function percentile(sorted, p) {
   return sorted[Math.ceil(sorted.length * p) - 1] ?? null
 }
 
-const roundKey = row => JSON.stringify([row.run, row.scenario, row.level, row.round])
+const roundKey = row => JSON.stringify([row.run, row.scenario, row.level, row.round, row.size, row.side])
 const windowKey = row => JSON.stringify([roundKey(row), row.warmup, row.batch])
+
+export function *queuePlan(config) {
+  for (const size of config.sizes) {
+    for (const level of config.levels) {
+      for (let round = 1; round <= config.rounds; round++) {
+        for (const side of round % 2 ? 'AB' : 'BA') {
+          yield { scenario: 'queue', size, level, round, side, batch: null }
+        }
+      }
+    }
+  }
+}
 
 // 已中止的运行也能复算已收样本，但不能把抢号前几批当作完整一轮。
 function checkPlan(directory, byWindow, rounds) {
@@ -21,6 +33,21 @@ function checkPlan(directory, byWindow, rounds) {
   const status = read('status.json')
   assert.equal(status.run, run, '运行标识不匹配')
   const remaining = new Set(byWindow.keys())
+  if (config.sizes) {
+    assert.equal(status.outcome, 'complete', '候诊实验未完成，不输出成对统计')
+    const expected = []
+    for (const key of queuePlan(config)) {
+      for (const warmup of [true, false]) {
+        const id = windowKey({ run, ...key, warmup })
+        expected.push(id)
+        const row = byWindow.get(id)?.row
+        assert.ok(row?.complete && row.count > 0, '缺少完整候诊窗口')
+        assert.ok(Math.abs(row.durationMs - (warmup ? config.warmupMs : config.measureMs)) < 0.01)
+      }
+    }
+    assert.deepEqual([...remaining], expected, '候诊顺序不符')
+    return
+  }
   for (const scenario of ['read', 'write']) {
     for (const level of config.levels) {
       for (let round = 1; round <= config.rounds; round++) {
@@ -59,7 +86,8 @@ export async function summarize(directory) {
     const key = roundKey(row)
     if (!rounds.has(key)) {
       rounds.set(key, {
-        run, scenario, level, round, durationMs: 0, batches: 0,
+        run, scenario, level, round, ...(scenario === 'queue' ? { size: row.size, side: row.side } : {}),
+        durationMs: 0, batches: 0,
         prepMs: 0, auditMs: 0, complete: true, anomalies: 0,
         groups: Object.fromEntries(results.map(result => [result, []]))
       })
@@ -107,16 +135,46 @@ export async function summarize(directory) {
   })
 }
 
+// 按轮次匹配 A/B，避免把 BA 顺序的轮次算反。基线为零时变化率留空。
+export function queuePairs(summary) {
+  const pairs = new Map()
+  for (const row of summary) {
+    const { run, size, level, round, side, complete } = row
+    const key = JSON.stringify([run, size, level, round])
+    if (!pairs.has(key)) pairs.set(key, { run, size, level, round })
+    const pair = pairs.get(key)
+    assert.ok(complete && ['A', 'B'].includes(side) && !pair[side], '重复或未完成的候诊组')
+    const { p50, p95, p99 } = row.groups.success
+    pair[side] = { successRps: row.successRps, p50, p95, p99, anomalyRate: row.anomalyRate }
+  }
+  const rows = []
+  for (const { run, size, level, round, A, B } of pairs.values()) {
+    assert.ok(A && B, '同一轮缺少对照组')
+    for (const metric of Object.keys(A)) {
+      const a = A[metric], b = B[metric]
+      const delta = a === null || b === null ? null : b - a
+      rows.push([run, size, level, round, metric, a, b, delta, a && delta !== null ? 100 * delta / a : null])
+    }
+  }
+  return rows
+}
+
 export async function writeSummary(directory) {
   const summary = await summarize(directory)
   writeFileSync(join(directory, 'summary.json'), JSON.stringify(summary, null, 2) + '\n')
-  const header = ['run', 'scenario', 'level', 'round', 'complete', 'result', 'count', 'durationMs',
+  const columns = summary[0]?.scenario === 'queue' ? ['size', 'side'] : []
+  const header = ['run', 'scenario', ...columns, 'level', 'round', 'complete', 'result', 'count', 'durationMs',
     'groupRps', 'allRps', 'successRps', 'p50Ms', 'p95Ms', 'p99Ms', 'anomalies', 'anomalyRate']
   const rows = summary.flatMap(row => Object.entries(row.groups).map(([result, group]) => [
-    row.run, row.scenario, row.level, row.round, row.complete, result, group.count, row.durationMs,
+    row.run, row.scenario, ...columns.map(key => row[key]), row.level, row.round, row.complete, result, group.count, row.durationMs,
     group.rps, row.rps, row.successRps, group.p50, group.p95, group.p99, row.anomalies, row.anomalyRate
   ]))
   writeFileSync(join(directory, 'summary.tsv'), [header, ...rows].map(row => row.join('\t')).join('\n') + '\n')
+  if (summary[0]?.scenario === 'queue') {
+    const fields = ['run', 'size', 'level', 'round', 'metric', 'A', 'B', 'B-A', 'changePercent']
+    writeFileSync(join(directory, 'pairs.tsv'), [fields, ...queuePairs(summary)]
+      .map(row => row.map(value => value ?? 'NA').join('\t')).join('\n') + '\n')
+  }
   return summary.length
 }
 

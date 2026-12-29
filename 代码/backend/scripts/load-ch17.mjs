@@ -54,14 +54,14 @@ export function loadOptions(args) {
   }
 }
 
-export async function http(path, { token, body, agent = false, timeoutMs }) {
+export async function http(path, { token, body, agent = false, timeoutMs, second = false }) {
   const signal = AbortSignal.timeout(timeoutMs)
   let status = null
   let retryAfter = null
   try {
     const payload = body === undefined ? undefined : JSON.stringify(body)
     const response = await new Promise((resolve, reject) => {
-      const req = request(api + path, {
+      const req = request((second ? 'http://127.0.0.1:18618' : api) + path, {
         agent, signal, method: payload === undefined ? 'GET' : 'POST',
         headers: {
           ...(token && { Authorization: 'Bearer ' + token }),
@@ -96,7 +96,7 @@ export function classify(response, { scenario, baseline, patientId, slotId }) {
   if (failure) return { result: 'error', reason: failure, anomaly: true }
   if (status === 200 && body?.code === 1) {
     const data = body.data
-    const valid = scenario === 'read'
+    const valid = scenario === 'queue' ? JSON.stringify(data) === baseline.json : scenario === 'read'
       ? Array.isArray(data) && data.length === baseline.rows && JSON.stringify(data) === baseline.json
       : Number.isSafeInteger(data?.id) && data.id > 0 && data.patientId === patientId
         && data.slotId === slotId && data.status === 'BOOKED'
@@ -153,7 +153,7 @@ async function processMetrics(pids) {
   return pids.map(pid => rows.get(pid) ?? null)
 }
 
-async function mysqlMetrics(mysql) {
+async function mysqlMetrics(mysql, schema) {
   const { stdout } = await exec('mysql', [
     '--no-defaults', '--protocol=TCP', '-h127.0.0.1', '-P' + mysql.port, '-u' + mysql.user, '-BN',
     '-e', `SHOW GLOBAL STATUS WHERE Variable_name IN ('Innodb_row_lock_waits','Innodb_row_lock_time','Threads_connected');
@@ -161,7 +161,7 @@ async function mysqlMetrics(mysql) {
       FROM performance_schema.threads WHERE PROCESSLIST_USER='app';
       SELECT COUNT(*) FROM performance_schema.data_lock_waits w
         JOIN performance_schema.data_locks l ON l.ENGINE_LOCK_ID=w.REQUESTING_ENGINE_LOCK_ID AND l.ENGINE=w.ENGINE
-      WHERE l.OBJECT_SCHEMA='${database}' AND l.OBJECT_NAME='clinic_slot' AND l.INDEX_NAME='PRIMARY';`
+      WHERE l.OBJECT_SCHEMA='${schema}' AND l.OBJECT_NAME='clinic_slot' AND l.INDEX_NAME='PRIMARY';`
   ], { timeout: 4000, encoding: 'utf8', windowsHide: true, env: { ...process.env, MYSQL_PWD: mysql.password } })
   const rows = stdout.trim().split(/\r?\n/).map(line => line.split('\t'))
   assert.equal(rows.length, 5)
@@ -184,8 +184,10 @@ export function readHealth({ mode, stop }) {
   }
 }
 
-export async function runLoad(config, env) {
-  const { out, db, jwt, demo, sql, mysql, apiPid, mysqlPid } = env
+// 查号和候诊共用采样窗口、停止条件、计时边界及原始样本格式。
+export function createSampler(config, env) {
+  const { out, db, mysql, apiPid, mysqlPid } = env
+  assert.ok(db === database || db === 'clinic_ch18_k11_r')
   const origin = performance.now()
   const run = basename(out)
   const now = () => performance.now() - origin
@@ -200,13 +202,11 @@ export async function runLoad(config, env) {
     mysqlServerPid: mysqlPid, mysqlLauncherPid: env.mysqlLauncherPid,
     os: platform() + ' ' + release(), cpu: cpus()[0]?.model, logicalCpus: cpus().length,
     availableParallelism: availableParallelism(), memoryBytes: totalmem(), topology: 'same-host/native',
-    poolMaximum: 10, confirmation: false, visitCache: false, admissionLimit: 0, redisStarted: false,
+    poolMaximum: 10, confirmation: false, visitCache: env.cacheSides ?? false, admissionLimit: 0,
+    redisStarted: !!env.redisPid, redis: env.redisVersion,
     readConnection: 'one keep-alive HTTP/1.1 agent per round, one outstanding request per client',
-    writeConnection: 'new HTTP connection per contender', metricsIntervalMs
+    writeConnection: 'new HTTP connection per request', metricsIntervalMs
   }, null, 2) + '\n')
-  let stage = 'ownership'
-  let context = {}
-  let outcome = 'failed'
   let interrupted = false
   let interruptedAt = Infinity
   const interrupt = () => {
@@ -220,9 +220,11 @@ export async function runLoad(config, env) {
     const offsetMs = now()
     const load = process.cpuUsage()
     const client = { cpuMs: (load.user + load.system) / 1000, rssBytes: process.memoryUsage.rss() }
-    const [processes, databaseMetrics] = await Promise.allSettled([processMetrics([apiPid, mysqlPid]), mysqlMetrics(mysql)])
-    const [api, mysqlProcess] = processes.status === 'fulfilled' ? processes.value : [null, null]
-    line('resources.jsonl', { ...key, point, offsetMs, collectionMs: now() - offsetMs, client, api, mysqlProcess,
+    const pids = [key.side === 'B' ? env.secondPid : apiPid, mysqlPid]
+    if (env.redisPid) pids.push(env.redisPid)
+    const [processes, databaseMetrics] = await Promise.allSettled([processMetrics(pids), mysqlMetrics(mysql, db)])
+    const [api, mysqlProcess, redis] = processes.status === 'fulfilled' ? processes.value : [null, null]
+    line('resources.jsonl', { ...key, point, offsetMs, collectionMs: now() - offsetMs, client, api, mysqlProcess, redis,
       mysql: databaseMetrics.status === 'fulfilled' ? databaseMetrics.value : null })
   }
 
@@ -279,7 +281,7 @@ export async function runLoad(config, env) {
         while (now() < cutoff && !interrupted) {
           issued++
           const { sample, body } = await measure({ ...key, client: index + 1 }, target,
-            { scenario: 'read', baseline }, { token, agent })
+            { scenario: key.scenario, baseline }, { token, agent, second: key.side === 'B' })
           samples.push(sample)
           finished++
           anomalies += Number(sample.anomaly)
@@ -303,10 +305,26 @@ export async function runLoad(config, env) {
     save(key, samples, { count: issued, offsetMs: start, durationMs: stoppedAt - start,
       drainMs: Math.max(0, drainedAt - stoppedAt), complete: complete && samples.length > 0 })
     assert.ok(samples.length, '读阶段没有收到客户端样本')
-    assert.ok(!contentMismatch, 'Q1/Q2 排班内容断言失败，见 diagnostics.jsonl')
+    assert.ok(!contentMismatch, '查询内容断言失败，见 diagnostics.jsonl')
     assert.ok(complete, '读阶段达到停止条件或收到中止信号，未继续升档')
+    return issued
   }
 
+  function close(status) {
+    process.off('SIGINT', interrupt)
+    process.off('SIGTERM', interrupt)
+    writeFileSync(path('status.json'), JSON.stringify({ run, ...status }, null, 2) + '\n')
+  }
+  return { now, line, send, metrics, measure, save, readWindow, close, get interrupted() { return interrupted } }
+}
+
+export async function runLoad(config, env) {
+  const { out, db, jwt, demo, sql } = env
+  const sampler = createSampler(config, env)
+  const { now, line, send, metrics, measure, save, readWindow } = sampler
+  let stage = 'ownership'
+  let context = {}
+  let outcome = 'failed'
   try {
     assert.equal(db, config.database, '本地运行器数据库与参数不一致')
     assert.equal(sql('SELECT DATABASE()'), db, '未连接本轮专用库')
@@ -379,7 +397,7 @@ export async function runLoad(config, env) {
     for (const level of config.levels) {
       for (let round = 1; round <= config.rounds; round++) {
         for (let batch = 0; batch < config.warmupBatches + config.batches; batch++) {
-          assert.ok(!interrupted, '收到中止信号')
+          assert.ok(!sampler.interrupted, '收到中止信号')
           const key = { scenario: 'write', level, round, batch, warmup: batch < config.warmupBatches }
           context = key
           const setup = now()
@@ -440,15 +458,13 @@ export async function runLoad(config, env) {
       }
     }
     stage = 'complete'
-    if (interrupted) throw Error('收到中止信号')
+    if (sampler.interrupted) throw Error('收到中止信号')
     outcome = 'complete'
   } catch (error) {
     line('diagnostics.jsonl', { ...context, stage, message: error.message })
     throw error
   } finally {
-    process.off('SIGINT', interrupt)
-    process.off('SIGTERM', interrupt)
-    writeFileSync(path('status.json'), JSON.stringify({ run, outcome, stage, context }, null, 2) + '\n')
+    sampler.close({ outcome, stage, context })
     await writeSummary(out)
   }
 }

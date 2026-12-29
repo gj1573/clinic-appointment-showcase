@@ -23,7 +23,7 @@ async function socket(frame) {
   return {ws,messages,wait}
 }
 
-export async function verifyVisits({cache,combined,out,jwt,demo,redisPort,log,restart,offline}) {
+export async function verifyVisits({cache,combined,out,jwt,demo,redisPort,log,restart,offline,recover}) {
   const { requireSandbox, mysql, get, post, expect, setClock, staff, patient, db, patientPath,
     doctorPath, bookConfirmed, locked, waitForLocks } = await import('./acceptance.mjs')
   requireSandbox('12')
@@ -188,8 +188,28 @@ export async function verifyVisits({cache,combined,out,jwt,demo,redisPort,log,re
   state('L3 叫号后',[grain,3])
   expect(await post(doctorPath+'/'+rain+'/miss',doc,{requestId:randomUUID(),round:1}),200)
   await offline()
+  const started = performance.now()
+  assert.deepEqual((await queue()).waiting.map(r=>r.id),[grain])
+  write('R4 离线首读',{durationMs:performance.now()-started,waiting:[grain]})
   expect(await post(patientPath+'/'+rain+'/requeue',b,{requestId:randomUUID(),round:1}),200)
   assert.deepEqual((await queue()).waiting.map(r=>r.id),[grain,rain])
   await race('L3 离线重排后双窗口',grain)
-  assert.deepEqual((await queue()).waiting.map(r=>r.id),[rain])
+  async function verifyCurrent(label) {
+    const start = performance.now()
+    const view = await queue()
+    const observed = {current:view.current.id,waiting:view.waiting.map(r=>r.id),missed:view.missed.map(r=>r.id)}
+    assert.deepEqual(observed,{current:grain,waiting:[rain],missed:[]})
+    write(label,{...observed,durationMs:performance.now()-start})
+  }
+  await verifyCurrent('R4 离线回退')
+  await recover()
+  // 等待缓存的五秒退避期结束，先验证原进程自行恢复，再重启应用。
+  await delay(5500)
+  await verifyCurrent('R4 Redis 恢复首读')
+  state('R4 恢复重建',[rain,4])
+  await verifyCurrent('R4 恢复热读')
+  await restart()
+  await verifyCurrent('R4 应用重启')
+  expect(await call(),409)
+  state('R4 重启后新键冲突',[rain,4])
 }
