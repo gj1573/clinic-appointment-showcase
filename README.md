@@ -72,7 +72,7 @@
 | 候补通知延迟投递 | 截止瞬间投递跳过，两实例处理同一有效事件仅写一封。超时顺延后旧预留零封，新预留一封，余号为 0。[投递回归](资料/回归验证.md#候补通知投递) |
 | 浏览器双端联调 | 两笔上午预约均完成。下午场的停诊通知首次投递失败，第二次送达。独立连接核查的六项 SQL 异常计数均为 0。[本轮 SQL 快照](资料/截图/浏览器回归-2026-12-28/K2.tsv) · [停诊补发截图](资料/截图/浏览器回归-2026-12-28/09-retry.png) |
 
-[整套回归命令](代码/演示与验证.md#整套回归) · [GitHub Actions](https://github.com/gj1573/clinic-appointment-showcase/actions/workflows/regression.yml) · [Apifox 集合](代码/backend/apifox/clinic-load-test.postman_collection.json)
+[整套回归命令](代码/演示与验证.md#整套回归) · [GitHub Actions](https://github.com/gj1573/clinic-appointment-showcase/actions/workflows/regression.yml) · [Apifox 集合](代码/backend/apifox/clinic-load-test.postman_collection.json) · [患者查号和热点抢号性能报告](资料/性能报告.md)
 
 ## 快速启动
 
