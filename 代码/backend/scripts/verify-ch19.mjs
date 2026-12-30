@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { browserAhead } from './browser-ch19.mjs'
 
 if (import.meta.main) {
   process.argv.push('--chapter19')
@@ -8,6 +7,7 @@ if (import.meta.main) {
 }
 
 export async function verifyAhead({ out, demo, write, enableCache, cached, offline }) {
+  const { browserAhead } = await import('./browser-ch19.mjs')
   const { requireSandbox, db, mysql, staff, patient, setClock, get, post, expect, patientPath,
     doctorPath, see, bookConfirmed, doctorView } = await import('./acceptance.mjs')
   requireSandbox('19')

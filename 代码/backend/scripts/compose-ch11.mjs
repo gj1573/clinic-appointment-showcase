@@ -6,6 +6,8 @@ import { resolve, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { config } from './config-ch11.mjs'
 
+if (process.argv.length !== 2) throw Error('升级验收不接受参数')
+
 const backend=resolve(import.meta.dirname,'..')
 const run='clinic11-'+randomBytes(5).toString('hex')
 const dir=join(backend,'.local',run)

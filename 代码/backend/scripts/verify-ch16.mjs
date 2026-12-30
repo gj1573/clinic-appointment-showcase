@@ -8,6 +8,7 @@ import { once } from 'node:events'
 import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
+if (process.argv.length !== 2) throw Error('演示验收不接受参数')
 const backend = resolve(import.meta.dirname, '..')
 const root = resolve(backend, '../..')
 const project = 'clinic16-' + randomBytes(5).toString('hex')

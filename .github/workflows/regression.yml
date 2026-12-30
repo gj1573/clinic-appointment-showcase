@@ -29,7 +29,7 @@ jobs:
           "$RUNNER_TEMP/clinic-ui/node_modules/.bin/playwright" install --with-deps chromium
           echo "NODE_PATH=$RUNNER_TEMP/clinic-ui/node_modules" >> "$GITHUB_ENV"
       - name: P1–P4 clean Compose startup, browser and recovery
-        run: node scripts/verify-ch16.mjs
+        run: node scripts/demo/verify-demo.mjs
       - name: Retain Compose acceptance evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -80,25 +80,25 @@ jobs:
         run: node --test scripts/mini-ch12.test.mjs
       - name: Isolated load runner smoke and accounting
         run: |
-          node --test scripts/load-ch17.test.mjs scripts/load-ch18.test.mjs
-          node scripts/run-ch11.mjs --chapter17 --mode=smoke
-          node scripts/run-ch11.mjs --chapter18 --mode=smoke
+          node --test scripts/regression/entries.test.mjs scripts/load-ch17.test.mjs scripts/load-ch18.test.mjs
+          node scripts/performance/run-booking-load.mjs --mode=smoke
+          node scripts/performance/run-queue-load.mjs --mode=smoke
       - name: K1 empty volume and first release upgrade
-        run: node scripts/compose-ch11.mjs
+        run: node scripts/demo/verify-upgrade.mjs
       - name: K3 API and MySQL regression, K4 Redis comparison
-        run: node scripts/run-ch11.mjs
+        run: node scripts/regression/run-regression.mjs
       - name: K2 and E1–E2 browser recovery
-        run: node scripts/run-ch11.mjs --web
+        run: node scripts/regression/run-regression.mjs --web
       - name: L1–L3 WebSocket recovery, cache rebuild and F/G with Redis
-        run: node scripts/verify-ch12.mjs
+        run: node scripts/regression/verify-visit-sync.mjs
       - name: Patient queue counts, access checks and browser refresh
-        run: node scripts/verify-ch19.mjs
+        run: node scripts/regression/verify-ahead-count.mjs
       - name: M1–M2 visit reminders, delivery recovery and suspension regression
-        run: node scripts/verify-ch13.mjs
+        run: node scripts/regression/verify-reminders.mjs
       - name: N1–N5 waitlist allocation, suspension and expiry regression
-        run: node scripts/verify-ch14.mjs
+        run: node scripts/regression/verify-waitlist.mjs
       - name: O1–O5 waitlist notification delivery and expiry
-        run: node scripts/verify-ch15.mjs
+        run: node scripts/regression/verify-offer-delivery.mjs
       - name: Retain regression evidence
         if: always()
         uses: actions/upload-artifact@v4

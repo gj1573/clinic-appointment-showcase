@@ -14,6 +14,23 @@ import { queueOptions, runQueues } from './load-ch18.mjs'
 
 const scripts = import.meta.dirname
 const backend = resolve(scripts, '..')
+// 先校验路由，再创建工作目录。防止误拼选项跑完整套或跳过指定用例。
+const args = process.argv.slice(2)
+const routes = args.filter(arg => arg === '--web' || arg.startsWith('--chapter'))
+assert.ok(routes.length <= 1, '一次只能选择一个入口')
+const route = routes[0]
+const suites = args.filter(arg => !arg.startsWith('--'))
+if (!route) {
+  assert.ok(args.every(arg => ['C','D','F','G','H','I','J','K4'].includes(arg)), '未知回归组或参数')
+} else if (route !== '--chapter17' && route !== '--chapter18') {
+  const options = new Map([
+    ['--web', []], ['--chapter12', ['--push','--cache']], ['--chapter13', []],
+    ['--chapter14', []], ['--chapter15', ['--baseline']], ['--chapter19', []]
+  ])
+  const extra = args.filter(arg => arg !== route)
+  assert.ok(options.has(route) && extra.length <= 1 && extra.every(arg => options.get(route).includes(arg)),
+    '未知或冲突的回归参数')
+}
 const chapter18 = process.argv.includes('--chapter18')
 const load = chapter18 ? queueOptions(process.argv.slice(2))
   : process.argv.includes('--chapter17') ? loadOptions(process.argv.slice(2)) : null
@@ -38,7 +55,6 @@ const chapter13 = process.argv.includes('--chapter13')
 const chapter14 = process.argv.includes('--chapter14')
 const chapter15 = process.argv.includes('--chapter15')
 const chapter19 = process.argv.includes('--chapter19')
-if (chapter19) assert.deepEqual(process.argv.slice(2), ['--chapter19'])
 const combined = chapter12 && !process.argv.includes('--push') && !process.argv.includes('--cache')
 const web = process.argv.includes('--web') || combined || chapter13 || chapter14 || chapter15 || chapter19
 const cache = chapter12 && !process.argv.includes('--push')
@@ -48,8 +64,6 @@ const jar = join(work,'clinic.jar')
 copyFileSync(join(backend,'clinic-server/target/clinic-server-1.0.0-SNAPSHOT.jar'),jar)
 const children = new Set()
 const options = {windowsHide:true,encoding:'utf8',cwd:work,env}
-const suites = process.argv.slice(2).filter(s=>!s.startsWith('--'))
-assert.ok(suites.every(s=>['C','D','F','G','H','I','J','K4'].includes(s)))
 const selected = name => load ? false : chapter14 ? ['I','J'].includes(name) : chapter13 ? name==='I'
   : chapter12 ? combined && ['F','G'].includes(name) : !web && (!suites.length || suites.includes(name))
 console.log({work,out})
