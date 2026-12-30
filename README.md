@@ -1,5 +1,7 @@
 # 门诊预约挂号与接诊系统
 
+[![Clinic regression · main](https://github.com/gj1573/clinic-appointment-showcase/actions/workflows/regression.yml/badge.svg?branch=main)](https://github.com/gj1573/clinic-appointment-showcase/actions/workflows/regression.yml?query=branch%3Amain)
+
 一个覆盖门诊全流程的 Java 全栈项目。管理员发布排班，患者用 H5 预约或登记候补，到院签到后由医生叫号、接诊。后端重点处理并发抢号防超卖、退号后的有序递补，以及服务重启后的候诊队列恢复。
 
 **Java 17 · Spring Boot 2.7 · MyBatis · MySQL 8 · Vue 2 / Element UI · uni-app / Vue 3**
@@ -7,6 +9,16 @@
 [双端实测](#从挂号到接诊) · [关键设计](#关键设计) · [回归结果](#回归用例) · [本地运行](#快速启动) · [接口文档](资料/接口文档.md)
 
 ## 从挂号到接诊
+
+### 2 号患者什么时候排到队首？
+
+小雨签到后，前面还有 1 人。医生点击「叫下一位」叫到 1 号小禾。小雨的预约详情自动刷新，显示「前方无人等待，请留意叫号」。这时小雨仍在等待叫号。
+
+<img src="资料/截图/候诊叫号/queue.gif" width="600" alt="患者 H5 的 2 号前方有 1 人，医生工作台叫到 1 号，2 号前方变为 0 人">
+
+虚构账号实录，11 秒剪辑，省略了部分等待时间。静态截图可查看[叫号前](资料/截图/候诊叫号/patient-before.png) · [医生叫号](资料/截图/候诊叫号/doctor-called.png) · [患者刷新后](资料/截图/候诊叫号/patient-after.png)。[复现演示](代码/backend/scripts/README.md#录制候诊叫号)
+
+### 过号后重排与重启恢复
 
 2026-12-28 的双端回归连接真实后端和独立 MySQL，使用虚构账号与可控时钟。1 号患者过号后保留候诊号，重新排到 2 号之后。重启后端后，医生仍按 2 号、1 号的顺序接诊。
 

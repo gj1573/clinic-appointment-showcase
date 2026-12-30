@@ -6,8 +6,11 @@ const { chromium } = createRequire(import.meta.url)('playwright')
 export async function browserAhead({ out, demo, date, write, reordering, A, B, slot,
   afterCall, returnToQueue, callOffline, close }) {
   const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL })
-  const patient = await browser.newPage({ viewport: { width: 390, height: 844 } })
-  const doc = await browser.newPage({ timezoneId: 'Asia/Shanghai' })
+  const record = !reordering && process.env.CLINIC_RECORD_QUEUE === '1'
+  const deviceScaleFactor = record ? 2 : 1
+  const patient = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor })
+  const doc = await browser.newPage({ timezoneId: 'Asia/Shanghai', deviceScaleFactor })
+  const capture = (locator, name) => locator.screenshot({ path: join(out, name + '.png') })
   const click = (page, text) => page.getByText(text, { exact: true }).first().click()
   const visible = (page, text) => page.getByText(text).first().waitFor({ state: 'visible', timeout: 12000 })
   const shot = label => patient.screenshot({ path: join(out, label + '.png'), fullPage: true })
@@ -57,14 +60,27 @@ export async function browserAhead({ out, demo, date, write, reordering, A, B, s
     const card = patient.locator('.appointment').filter({ hasText: '预约号 ' + id + ' ·' })
     await visible(card, reordering ? zero : one)
     if (reordering) await visible(patient, two)
+    const readDetail = () => patient.waitForResponse(r => r.url().endsWith('/user/appointments/' + B))
+    const before = record && readDetail()
     await click(card, '预约详情')
     await visible(patient, '第 1 轮')
     await visible(patient, reordering ? zero : one)
+    if (record) {
+      await capture(card, 'patient-before')
+      await doc.getByText('叫下一位', { exact: true }).hover()
+      await capture(doc.locator('.arrival'), 'doctor-before')
+    }
+    const after = record && readDetail()
     const response = doc.waitForResponse(r => r.url().endsWith('/slots/' + slot + '/call-next'))
     const start = Date.now()
     await click(doc, '叫下一位')
-    assert.equal((await (await response).json()).data.id, A)
+    const calledRow = (await (await response).json()).data
+    assert.equal(calledRow.id, A)
     const called = Date.now()
+    if (record) {
+      await visible(doc.locator('.arrival .current'), '已叫号')
+      await capture(doc.locator('.arrival'), 'doctor-called')
+    }
     await visible(patient, reordering ? '请前往诊室' : zero)
     const shown = Date.now()
     if (!reordering) {
@@ -72,6 +88,18 @@ export async function browserAhead({ out, demo, date, write, reordering, A, B, s
       assert.deepEqual(frames, [])
       write('S2 H5 B 自动更新', { browser: browser.version(), start, called, shown, ms: shown-start, frames })
       await shot('B队首')
+      if (record) {
+        await capture(card, 'patient-after')
+        for (const [request, id, status, count] of [
+          [before, B, 'WAITING', 1], [response, A, 'CALLED', null], [after, B, 'WAITING', 0]
+        ]) {
+          const res = await request
+          const row = (await res.json()).data
+          const fields = [res.status(), row.slotId, row.id, row.queue.number, row.queue.status, row.queue.aheadCount]
+          assert.deepEqual(fields, [200, slot, id, id === A ? 1 : 2, status, count])
+          write('S2 录制', { method: res.request().method(), path: new URL(res.url()).pathname, fields })
+        }
+      }
       await afterCall()
       return
     }

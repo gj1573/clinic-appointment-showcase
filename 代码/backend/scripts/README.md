@@ -37,6 +37,22 @@ node scripts/run-ch11.mjs C
 | 15 预留通知 | [regression/verify-offer-delivery.mjs](regression/verify-offer-delivery.mjs) | [verify-ch15.mjs](verify-ch15.mjs) | 浏览器，O1–O5。仅用修复前 JAR 对照时传 `--baseline` 跑 O1 |
 | 19 前方人数 | [regression/verify-ahead-count.mjs](regression/verify-ahead-count.mjs) | [verify-ch19.mjs](verify-ch19.mjs) | 浏览器和 Redis，S1–S5 |
 
+### 录制候诊叫号
+
+按上面的环境说明完成三端构建、浏览器与 Redis 配置。录制开关只在 S2 额外保存四张裁剪截图和三次请求摘要，不改变业务时钟和患者刷新周期。用 PowerShell 从 `代码/backend` 执行。
+
+```powershell
+$env:CLINIC_RECORD_QUEUE='1'
+try { node scripts/regression/verify-ahead-count.mjs } finally { Remove-Item Env:CLINIC_RECORD_QUEUE }
+# 选择本次 OK 后打印的 run-* 目录
+$run = Read-Host '本轮输出目录'
+npm.cmd install --prefix .local/queue-tools --ignore-scripts --no-audit --no-fund gifenc@1.0.3
+$env:NODE_PATH += [IO.Path]::PathSeparator + (Resolve-Path .local/queue-tools/node_modules).Path
+node scripts/demo/export-queue.mjs $run
+```
+
+[导出脚本](demo/export-queue.mjs)把本轮患者详情、医生操作前后、患者自动刷新四帧编排成同目录的 `queue.gif`，循环 11 秒。对照 S.txt 中的 S2 录制行，字段依次为 HTTP 状态、排班、预约、候诊号、候诊状态、前方人数。逐帧复核裁剪和脱敏后再展示。剪辑时长不能用于估算刷新延迟。
+
 ## 性能实验
 
 压测复用隔离运行器和后端构建，结束后删除本轮系统临时工作目录，保留 `.local/evidence/run-*` 的压缩样本、环境、状态和汇总。先用 `--mode=smoke`，正式实验用 `--mode=full`。两组均可调整 `--warmup-ms`、`--measure-ms`、`--timeout-ms`，以等号传值。详见[性能报告](../../../资料/性能报告.md)。
