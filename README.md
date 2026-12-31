@@ -143,7 +143,7 @@ Compose 使用系统时间。想一次走完接诊流程，可按[可控时钟�
 
 ## 开发文档
 
-[核心技术设计](资料/核心技术设计.md) · [API 文档](资料/接口文档.md) · [Apifox 集合](代码/backend/apifox/clinic-load-test.postman_collection.json) · [运行说明](代码/运行说明.md)
+[核心技术设计](资料/核心技术设计.md) · [API 文档](资料/接口文档.md) · [Apifox 集合](代码/backend/apifox/clinic-load-test.postman_collection.json) · [运行说明](代码/运行说明.md) · [技术栈升级路线图](资料/技术栈升级路线图.md)
 
 患者端演示使用 H5。微信小程序已完成构建和连接模拟，真实微信登录与真机交互待验证。[微信小程序验证步骤](代码/演示与验证.md#6-微信开发者工具和真机)
 
