@@ -37,6 +37,8 @@ function request(path, { method = 'GET', data, token, track } = {}) {
   })
 }
 
+export const moveHistory = token => request('/api/user/reschedules', { token })
+
 export function login(credentials) {
   return request('/api/user/login', { method: 'POST', data: credentials })
 }
@@ -99,4 +101,16 @@ export function checkIn(token, id) {
 
 export function requeue(token, id, round, requestId) {
   return request(`/api/user/appointments/${id}/requeue`, { token, method: 'POST', data: { round, requestId } })
+}
+
+export const moveOptions = (token, id) => request('/api/user/appointments/' + id + '/reschedule-options', { token })
+export const moveBooking = (token, { sourceAppointmentId, targetSlotId, requestId }) =>
+  request('/api/user/appointments/' + sourceAppointmentId + '/reschedule', {
+    method: 'POST', token, data: { targetSlotId, requestId }
+  })
+
+export function checkMove(token, { requestId, sourceAppointmentId, targetSlotId }) {
+  return request('/api/user/reschedules/requests/' + encodeURIComponent(requestId), {
+    token, data: { sourceAppointmentId, targetSlotId }
+  })
 }

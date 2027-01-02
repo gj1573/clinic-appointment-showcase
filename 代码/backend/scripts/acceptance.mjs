@@ -14,6 +14,7 @@ const db = env.CLINIC_TEST_DB_NAME
 const clockFile = env.CLINIC_TEST_CLOCK_FILE
 const staffPassword = env.CLINIC_TEST_ADMIN_PASSWORD
 function requireSandbox(chapter) {
+  if (chapter === '23') assert.equal(db,'clinic_ch23_k11_w')
   assert.match(db || '', new RegExp('^clinic_ch' + chapter + '_[a-zA-Z0-9_]+$'), '请指定独立验收库')
   assert.match(api.href, /^http:\/\/127\.0\.0\.1:\d+\/$/)
   assert.notEqual(api.port, '8091')

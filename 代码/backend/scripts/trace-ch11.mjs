@@ -6,7 +6,8 @@ export function recordHttp(method, path, http, result) {
   if (!file) return
   const { id, slotId, status, appointmentId, queue } = result.data || {}
   appendFileSync(file, JSON.stringify({
-    at: new Date(), group: process.env.CLINIC_TEST_GROUP, method, path, http,
+    at: new Date(), group: process.env.CLINIC_TEST_GROUP, method, http,
+    path: path.replace(/(\/reschedules\/requests\/)[^?]+/, '$1[redacted]'),
     code: result.code, error: http >= 400 ? result.msg : undefined,
     id, slotId, appointmentId, status, visit: queue?.status
   }) + '\n')

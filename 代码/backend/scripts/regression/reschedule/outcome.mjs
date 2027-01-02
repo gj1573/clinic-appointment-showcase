@@ -1,0 +1,25 @@
+import assert from 'node:assert/strict'
+export const story='US2', cases=['W6','W19','W20']
+export async function run(f){
+  const {A,B,C,original}=await f.sample()
+  const input=f.body(B), query=(token=f.a)=>f.result(original.id,input,token)
+  const read=async()=>f.expect(await query(),200)
+  assert.equal((await read()).outcome,'UNKNOWN')
+  f.expect(await query(f.b),404)
+  f.expect(await query(f.admin),403)
+  const rival=await f.book(B,await f.profile(f.b),f.b)
+  const fail=await f.move(original.id,input)
+  f.expect(fail,409)
+  f.expect(await f.cancel(f.b,rival.id),200)
+  await f.restart()
+  assert.deepEqual(await f.move(original.id,input),fail)
+  const rejected=await read()
+  assert.equal(rejected.failureCode,'TARGET_FULL')
+  assert.equal(rejected.failureMessage,fail.msg)
+  f.expect(await f.result(original.id,{...input,targetSlotId:C.id}),409)
+  const key=f.body(B),result=f.expect(await f.move(original.id,key),200)
+  assert.deepEqual(f.expect(await f.result(original.id,key),200),result)
+  assert.deepEqual(await read(),rejected)
+  assert.deepEqual(await f.move(original.id,input),fail)
+  assert.deepEqual(f.inventory(A,B),[1,0])
+}

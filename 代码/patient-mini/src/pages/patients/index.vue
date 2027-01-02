@@ -100,7 +100,7 @@
       <notification-list v-if="section === 'inbox'" :token="token" @expired="signOut" @open="showAppointments" />
       <template v-if="section === 'appointments'">
         <view v-if="bookingNotice" class="notice" role="status">{{ bookingNotice }}</view>
-        <appointment-list :key="sessionVersion + ':' + appointmentId" :initial-id="appointmentId" :token="token" :resume="resume" :visible="visible"
+        <appointment-list :owner="owner" :key="sessionVersion + ':' + appointmentId" :initial-id="appointmentId" :token="token" :resume="resume" :visible="visible"
                           @pending-detail="rememberPending"
                           @expired="signOut" @reselect="showSlots()" @cancel-start="bookingNotice = ''" />
       </template>
@@ -162,11 +162,15 @@ import { addPatient, bookAppointment, demoEnabled, joinWaitlist, listPatients, l
 import WaitlistList from './WaitlistList.vue'
 import { newRequestId } from '../../requestId'
 import AppointmentList from './AppointmentList.vue'
+import { needsLogin, pendingMoves } from '../../rescheduleRecovery'
+import { onUnmounted } from 'vue'
 import NotificationList from './NotificationList.vue'
 import SlotSearch from './SlotSearch.vue'
 
 // 患者端页面管理登录态与选号、确认、档案、预约的切换。列表的查询逻辑由子组件维护。
 const TOKEN_KEY = 'clinic-patient-token'
+const ACCOUNT_KEY = 'clinic-patient-account'
+const owner = ref(null)
 const PENDING_KEY = 'clinic-pending-appointment'
 const token = ref('')
 const tabs = [
@@ -204,7 +208,12 @@ const pendingBookings = new Map()
 let sessionVersion = 0
 
 onLoad(() => {
+  if (needsLogin()) {
+    error.value = '请重新登录，核实未完成的改签'
+    return
+  }
   token.value = uni.getStorageSync(TOKEN_KEY) || ''
+  owner.value = token.value ? uni.getStorageSync(ACCOUNT_KEY) || null : null
   const id = uni.getStorageSync(PENDING_KEY)
   if (token.value && Number.isSafeInteger(id) && id > 0) showAppointments(id)
 })
@@ -225,10 +234,23 @@ watch(section, value => {
   if (value === 'confirm' || (value === 'patients' && !addingForBooking.value)) refresh()
 })
 
-function signOut(message = '') {
+// #ifdef H5
+function sessionChanged(event) {
+  if (token.value && (!event.key || event.key === TOKEN_KEY) && uni.getStorageSync(TOKEN_KEY) !== token.value)
+    signOut('其他窗口已切换登录，请重新登录', true)
+}
+window.addEventListener('storage', sessionChanged)
+onUnmounted(() => window.removeEventListener('storage', sessionChanged))
+// #endif
+
+function signOut(message = '', remote = false) {
   sessionVersion++
-  uni.removeStorageSync(TOKEN_KEY)
-  rememberPending(null)
+  owner.value = null
+  if (!remote) {
+    uni.removeStorageSync(TOKEN_KEY)
+    uni.removeStorageSync(ACCOUNT_KEY)
+    rememberPending(null)
+  }
   token.value = ''
   section.value = 'slots'
   patients.value = []
@@ -345,7 +367,10 @@ async function signIn(demoAccount) {
     }
     const session = await login(credentials)
     uni.setStorageSync(TOKEN_KEY, session.token)
+    owner.value = session.userId
+    uni.setStorageSync(ACCOUNT_KEY, owner.value)
     token.value = session.token
+    if (pendingMoves(owner.value).length) showAppointments()
   } catch (failure) {
     error.value = failure.message
   } finally {

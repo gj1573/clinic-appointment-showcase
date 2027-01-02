@@ -27,7 +27,7 @@ class ConfirmationTest {
     void onlyPendingBeforeDeadlineMayConfirm(String status) {
         var end = SlotPeriod.AM.startsAt(day).minusMinutes(15);
         var row = new Appointment(1, 1, "小禾", 1, "林医生", "内科", day, SlotPeriod.AM,
-                status, null, false, null, null, null, null, end, null, false);
+                status, null, false, null, null, null, null, end, null, false, null);
         assertEquals(status.equals("PENDING"), row.awaitingConfirmation(end.toInstant().minusNanos(1)));
         assertFalse(row.awaitingConfirmation(end.toInstant()));
         assertFalse(row.awaitingConfirmation(end.toInstant().plusSeconds(1)));

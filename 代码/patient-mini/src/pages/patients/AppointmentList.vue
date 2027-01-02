@@ -7,7 +7,17 @@
         {{ error ? '重新加载' : detailId ? '刷新详情' : '刷新预约' }}
       </button>
     </view>
+    <reschedule-history :token="token" :revision="historyVersion + (resume || 0)"
+      @expired="emit('expired', $event)" @open="open" />
     <view class="connection muted" :class="{ connected: connection === '实时连接正常' }" role="status">{{ connection }}</view>
+    <view v-for="item in pending" :key="item.requestId" class="card ticket">
+      <view>预约 {{ item.sourceAppointmentId }} → 排班 {{ item.targetSlotId }}</view>
+      <view>{{ checking[item.requestId] ? '正在核实改签…' : '改签结果待核实' }}</view>
+      <view class="actions" v-if="!checking[item.requestId]">
+        <button class="secondary" @tap="resolve(item)">查询结果</button>
+        <button class="primary" v-if="!blocked[item.requestId]" @tap="resolve(item, true)">重试原改签</button>
+      </view>
+    </view>
     <view v-if="actionError" class="error" role="alert">{{ actionError }}</view>
     <view v-if="notice" class="notice" role="status">{{ notice }}</view>
     <view v-if="loading" class="card empty">正在查询预约…</view>
@@ -58,6 +68,10 @@
           <view v-if="appointment.cancelledAt" class="muted">取消时间 {{ appointment.cancelledAt.slice(0, 19).replace('T', ' ') }}</view>
           <button v-if="detailId" class="primary retry" @tap="emit('reselect')">重新选号</button>
         </view>
+        <view v-else-if="detailId && appointment.rescheduledToId">
+          <button class="secondary retry" @tap="open(appointment.rescheduledToId)">查看当次新预约 {{ appointment.rescheduledToId }}</button>
+          <button class="primary retry" :loading="tracing" :disabled="tracing" @tap="trace(appointment.id)">查看最新安排</button>
+        </view>
         <view v-else-if="detailId && appointment.cancelledBy === 'PATIENT'" class="muted">您已主动取消本次预约。</view>
         <view v-if="detailId && appointment.ended && appointment.status === 'BOOKED'" class="muted">
           {{ attendanceHints[appointment.attendance] || '本场已收诊，暂无到院结论。请刷新查看或联系门诊。' }}
@@ -83,6 +97,8 @@
           <button v-if="detailId && appointment.canCheckIn" class="primary retry" :loading="busyId !== null" :disabled="busyId !== null"
                   @tap="submitArrival(appointment)">到院签到</button>
         </template>
+        <reschedule-form v-if="movesEnabled && detailId && canCancel(appointment) && !pending.some(item => item.sourceAppointmentId === detailId)"
+          :row="appointment" :owner="owner" :token="token" @expired="emit('expired')" @submit="resolve($event, true)" />
         <view v-if="!detailId || canCancel(appointment)" class="actions">
           <button v-if="canCancel(appointment)" class="outline" :disabled="busyId !== null"
                   :loading="busyId === appointment.id" @tap="confirmCancel(appointment)">
@@ -100,13 +116,17 @@
 
 <script setup>
 import ClinicIcon from './ClinicIcon.vue'
+import RescheduleForm from './RescheduleForm.vue'
+import RescheduleHistory from './RescheduleHistory.vue'
+import { moveHistory } from '../../api'
+import { pendingMoves, resolveMove, clearMove, exists } from '../../rescheduleRecovery'
 import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { appointmentDetail, cancelAppointment, checkIn, confirmAppointment, listAppointments, requeue } from '../../api'
 import { newRequestId } from '../../requestId'
 import { watchVisits } from '../../visitSocket'
 
 // 查询当前账号的预约、展示业务状态，并发起取消。
-const props = defineProps({ token: { type: String, required: true }, initialId: Number, resume: Number, visible: Boolean })
+const props = defineProps({ token: { type: String, required: true }, initialId: Number, owner: Number, resume: Number, visible: Boolean })
 const emit = defineEmits(['expired', 'cancel-start', 'reselect', 'pending-detail'])
 const appointments = ref([])
 const loading = ref(true)
@@ -115,6 +135,7 @@ const actionError = ref('')
 const notice = ref('')
 const busyId = ref(null)
 const detailId = ref(props.initialId || null)
+const movesEnabled = import.meta.env.VITE_RESCHEDULE_ENABLED === 'true'
 const statusLabel = {
   NO_SHOW: '未到诊', REVIEW_REQUIRED: '待核对', REVIEWED: '已核对',
   PENDING: '待确认', EXPIRED: '已过期', BOOKED: '已预约', CANCELLED: '已取消', SEEN: '已接诊',
@@ -129,6 +150,7 @@ function canCancel(row) {
   return !row.canCheckIn && !row.ended && row.status === 'BOOKED' && !row.queue
 }
 function summary(row) {
+  if (row.rescheduledToId) return '已改签'
   if (row.cancelledBy === 'ADMIN') return '停诊取消'
   if (row.attendance) return statusLabel[row.attendance]
   return row.ended && row.status === 'BOOKED' ? '已收诊' : statusLabel[row.status]
@@ -192,6 +214,88 @@ function display(result) {
     if (busyId.value === null && pending.some(row =>
       now >= (row.deadline > received ? row.deadline : received + 3000))) refresh()
   }, 1000)
+}
+
+const pending = ref([])
+const historyVersion = ref(0), tracing = ref(false)
+async function trace(source) {
+  const session = recoveryVersion
+  tracing.value = true
+  try {
+    const list = await moveHistory(props.token)
+    if (!active || session !== recoveryVersion || detailId.value !== source) return
+    const row = list.find(item => item.source.appointmentId === source)
+    if (!row) throw new Error('暂时无法核实最新安排，请重试')
+    open(row.latest.appointmentId)
+  } catch (e) {
+    if (active && session === recoveryVersion && detailId.value === source) {
+      if (e.status === 401) emit('expired', e.message)
+      else actionError.value = e.message
+    }
+  } finally { tracing.value = false }
+}
+const checking = ref({})
+const blocked = ref({})
+let recoveryVersion = 0
+function reloadPending() {
+  pending.value = pendingMoves(props.owner)
+}
+async function resolve(item, submit = false) {
+  const key = item.requestId
+  if (!active || !props.visible || checking.value[key]) return
+  reloadPending()
+  if (!exists(props.owner, item)) return
+  const version = recoveryVersion
+  const valid = () => active && props.visible && version === recoveryVersion &&
+    uni.getStorageSync('clinic-patient-token') === props.token && exists(props.owner, item)
+  if (!valid()) return
+  checking.value[key] = true
+  try {
+    const result = await resolveMove(props.token, item, submit)
+    if (!valid() || !['SUCCEEDED','REJECTED'].includes(result.outcome)) return
+    clearMove(props.owner, item)
+    historyVersion.value++
+    if (result.outcome === 'SUCCEEDED' && (!detailId.value || detailId.value === item.sourceAppointmentId))
+      moved(result)
+    else {
+      if (result.failureMessage) notice.value = result.failureMessage
+      refresh(false)
+    }
+  } catch (e) {
+    if (!valid()) return
+    if (e.status === 401) emit('expired', '请重新登录核实改签')
+    else if ([400, 403, 404, 409].includes(e.status)) {
+      blocked.value[key] = true
+      actionError.value = e.message
+    }
+  } finally {
+    if (active && version === recoveryVersion) {
+      delete checking.value[key]
+      reloadPending()
+    }
+  }
+}
+function recover() {
+  if (!active || !props.visible || !props.owner) return
+  reloadPending()
+  pending.value.filter(item => !blocked.value[item.requestId]).forEach(item => resolve(item))
+}
+function networkChanged(event) {
+  if (event.isConnected) recover()
+}
+onMounted(() => {
+  recover()
+  uni.onNetworkStatusChange?.(networkChanged)
+})
+onUnmounted(() => uni.offNetworkStatusChange?.(networkChanged))
+watch([() => props.visible, () => props.resume], () => {
+  if (props.visible) recover()
+  else { recoveryVersion++; checking.value = {} }
+})
+
+function moved(result) {
+  open(result.latest.appointmentId)
+  notice.value = '改签成功 · 新预约号 ' + result.target.appointmentId
 }
 
 function open(id) {

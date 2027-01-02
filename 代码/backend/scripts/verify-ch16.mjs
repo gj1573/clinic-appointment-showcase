@@ -275,7 +275,7 @@ async function checkFailures(ports) {
 
     const sql = join(out, 'failure-sql')
     cpSync(join(backend, 'sql'), sql, { recursive: true })
-    const lastMigration = join(sql, '14-waitlist.sql')
+    const lastMigration = join(sql, '23-reschedule.sql')
     const cleanSql = readFileSync(lastMigration, 'utf8')
     appendFileSync(lastMigration, '\nSELECT * FROM ch16_intentionally_missing;\n')
     const override = join(out, 'compose.failure.json')

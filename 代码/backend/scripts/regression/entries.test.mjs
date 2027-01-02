@@ -5,6 +5,7 @@ import test from 'node:test'
 
 // 即使子任务根本没启动也可能得到非零退出码，必须同时看到目标脚本自己的诊断。
 const cases = [
+  ['regression/verify-reschedule', 'verify-ch23', [], ['--story=US5'], /冲突的回归参数/],
   ['regression/run-regression', 'run-ch11', [], ['C', '--typo'], /未知回归组/],
   ['regression/verify-visit-sync', 'verify-ch12', [], ['--cache', '--push'], /冲突的回归参数/],
   ['regression/verify-reminders', 'verify-ch13', [], ['--web'], /一次只能选择/],
@@ -31,3 +32,15 @@ for (const [entry, original, prefix, args, diagnostic] of cases) {
     }
   })
 }
+
+test('W 只接受回环 API 和指定隔离库', async () => {
+  const base={...process.env,CLINIC_TEST_CLOCK_FILE:'unused',CLINIC_TEST_ADMIN_PASSWORD:'unused',
+    CLINIC_TEST_DB_NAME:'clinic_ch23_k11_w',CLINIC_TEST_API:'http://127.0.0.1:18611'}
+  for(const [patch,ok] of [[{},true],[{CLINIC_TEST_API:'http://192.0.2.1:18611'},false],
+    [{CLINIC_TEST_DB_NAME:'clinic_appointment'},false],[{CLINIC_TEST_DB_NAME:'clinic_ch23_other'},false]]) {
+    const result=spawnSync(process.execPath,['--input-type=module','-e',
+      "import {requireSandbox} from './acceptance.mjs';requireSandbox('23')"],
+      {cwd:resolve(import.meta.dirname,'..'),env:{...base,...patch},windowsHide:true})
+    assert.equal(result.status,ok?0:1)
+  }
+})

@@ -12,7 +12,9 @@ public record Appointment(long id, long patientId, String patientName, long slot
                           String doctorName, String departmentName, LocalDate date,
                           SlotPeriod period, String status, String attendance, boolean ended, Ticket queue,
                           String cancelledBy, String cancelReason, OffsetDateTime cancelledAt,
-                          OffsetDateTime expiresAt, OffsetDateTime serverNow, boolean canCheckIn) {
+                          OffsetDateTime expiresAt, OffsetDateTime serverNow, boolean canCheckIn,
+                          @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                          Long rescheduledToId) {
     public record Ticket(int number, String status, int round, OffsetDateTime checkedInAt,
                          @com.fasterxml.jackson.annotation.JsonIgnore long sortSeq, Integer aheadCount) {}
 
@@ -20,12 +22,12 @@ public record Appointment(long id, long patientId, String patientName, long slot
     public Appointment(long id, long patientId, String patientName, long slotId, String doctorName,
                        String departmentName, LocalDate date, SlotPeriod period, String status,
                        String attendance, boolean ended, Integer number, String queueStatus, Integer round, LocalDateTime checkedInAt,
-                       Long sortSeq, Integer aheadCount, String cancelledBy, String cancelReason, LocalDateTime cancelledAt, LocalDateTime expiresAt) {
+                       Long sortSeq, Integer aheadCount, String cancelledBy, String cancelReason, LocalDateTime cancelledAt, LocalDateTime expiresAt, Long rescheduledToId) {
         this(id, patientId, patientName, slotId, doctorName, departmentName, date, period, status, attendance, ended,
                 number == null ? null : new Ticket(number, queueStatus, round,
                         checkedInAt.atZone(SlotPeriod.HOSPITAL_ZONE).toOffsetDateTime(), sortSeq, aheadCount), cancelledBy, cancelReason,
                 cancelledAt == null ? null : cancelledAt.atZone(SlotPeriod.HOSPITAL_ZONE).toOffsetDateTime(),
-                expiresAt == null ? null : expiresAt.atZone(SlotPeriod.HOSPITAL_ZONE).toOffsetDateTime(), null, false);
+                expiresAt == null ? null : expiresAt.atZone(SlotPeriod.HOSPITAL_ZONE).toOffsetDateTime(), null, false, rescheduledToId);
     }
 
     @JsonProperty
@@ -56,6 +58,6 @@ public record Appointment(long id, long patientId, String patientName, long slot
         if (!pending && closed == ended && checkIn == canCheckIn && ticket == queue) return this;
         return new Appointment(id, patientId, patientName, slotId, doctorName, departmentName,
                 date, period, status, attendance, closed, ticket, cancelledBy, cancelReason, cancelledAt,
-                expiresAt, pending ? now.atZone(SlotPeriod.HOSPITAL_ZONE).toOffsetDateTime() : null, checkIn);
+                expiresAt, pending ? now.atZone(SlotPeriod.HOSPITAL_ZONE).toOffsetDateTime() : null, checkIn, rescheduledToId);
     }
 }

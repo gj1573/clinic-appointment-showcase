@@ -26,6 +26,7 @@
         </view>
         <view class="body">{{ letter.content }}</view>
         <view class="actions">
+          <view class="muted">如已改签，可在原预约详情核实最新安排。</view>
           <button class="secondary" @tap="emit('open', letter.appointmentId)">
             {{ actions[letter.event] }}
             <clinic-icon name="right" :size="15" />

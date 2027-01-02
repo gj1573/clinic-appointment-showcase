@@ -31,6 +31,19 @@ public class ReadinessController {
                           WHERE table_schema=DATABASE() AND table_name='notification_event'
                             AND column_name='status' AND column_type LIKE '%SKIPPED%')
                         """, Boolean.class))) return ResponseEntity.status(503).build();
+                jdbc.queryForList("SELECT id, owner_user_id, request_id, source_appointment_id, target_slot_id, "
+                        + "outcome, new_appointment_id, failure_code, failure_http, failure_message, decided_at, "
+                        + "successful_source_id FROM appointment_reschedule LIMIT 0");
+                if (!Boolean.TRUE.equals(jdbc.queryForObject("""
+                        SELECT COUNT(DISTINCT cols)=3 FROM (
+                          SELECT GROUP_CONCAT(column_name ORDER BY seq_in_index) cols
+                          FROM information_schema.statistics
+                          WHERE table_schema=DATABASE() AND table_name='appointment_reschedule'
+                            AND non_unique=0 AND sub_part IS NULL
+                          GROUP BY index_name
+                        ) keys_found
+                        WHERE cols IN ('owner_user_id,request_id','successful_source_id','new_appointment_id')
+                        """, Boolean.class))) return ResponseEntity.status(503).build();
                 return ResponseEntity.ok().build();
             } catch (DataAccessException ignored) {
                 // 禁止返回连接信息和数据库异常。

@@ -42,7 +42,7 @@ jobs:
             代码/backend/.local/clinic16-*/P2-*.png
   clinic:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 50
     env:
       npm_config_registry: https://registry.npmjs.org
       npm_config_replace_registry_host: always
@@ -99,6 +99,8 @@ jobs:
         run: node scripts/regression/verify-waitlist.mjs
       - name: O1–O5 waitlist notification delivery and expiry
         run: node scripts/regression/verify-offer-delivery.mjs
+      - name: W1–W24 rescheduling, recovery and ledger
+        run: node scripts/regression/verify-reschedule.mjs
       - name: Retain regression evidence
         if: always()
         uses: actions/upload-artifact@v4

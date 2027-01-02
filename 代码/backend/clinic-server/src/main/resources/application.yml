@@ -25,6 +25,8 @@ logging:
     org.springframework.web.client.RestTemplate: INFO
     org.springframework.web.servlet.mvc.method.annotation: INFO
 clinic:
+  reschedule:
+    write-enabled: ${CLINIC_RESCHEDULE_WRITE_ENABLED:false}
   visits:
     cache-enabled: ${CLINIC_VISIT_CACHE_ENABLED:false}
     cache-prefix: ${CLINIC_VISIT_CACHE_PREFIX:clinic:visits}

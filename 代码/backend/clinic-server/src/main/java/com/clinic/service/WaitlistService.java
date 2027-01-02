@@ -106,7 +106,13 @@ public class WaitlistService {
 
     // 调用者已持有排班锁并成功结束一笔占号。旧登记沿用确认规则，即使后来关闭新登记。
     void release(long slotId, long appointmentId, String result, LocalDateTime now) {
-        entries.transition(appointmentId, result);
+        release(slotId, appointmentId, result, now, null);
+    }
+
+    void release(long slotId, long appointmentId, String result, LocalDateTime now, Integer expected) {
+        if (expected != null && expected < 0) throw new IllegalStateException("候补来源不一致");
+        int changed = entries.transition(appointmentId, result);
+        if (expected != null && changed != expected) throw new IllegalStateException("原候补未按预期结束");
         var slot = slots.findById(slotId);
         if (slot.openBeforeStart(hospital(now).toInstant()) && !slots.closed(slotId)) {
             WaitlistMapper.Candidate next;
@@ -125,7 +131,8 @@ public class WaitlistService {
         var deadline = AppointmentService.deadline(now, slot.startsAt().toLocalDateTime());
         // 与患者传入的 UUID 分离，重用预约表的账号请求键唯一约束。
         var key = "waitlist-" + next.id();
-        appointments.insert(next.owner(), next.patient(), slot.id(), key, "PENDING", deadline);
+        if (appointments.insert(next.owner(), next.patient(), slot.id(), key, "PENDING", deadline) != 1)
+            throw new IllegalStateException("候补占号失败");
         var booking = appointments.findByRequest(next.owner(), key);
         var content = booking.patientName() + "，" + slot.doctorName() + "的号源已为您预留。请于 "
                 + deadline.format(DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss")) + " 前确认，超时自动释放。";

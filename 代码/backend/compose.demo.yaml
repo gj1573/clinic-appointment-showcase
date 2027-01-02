@@ -65,6 +65,7 @@ services:
       CLINIC_REDIS_HOST: redis
       CLINIC_DEMO_ENABLED: "true"
       CLINIC_CONFIRMATION_ENABLED: "true"
+      CLINIC_RESCHEDULE_WRITE_ENABLED: "${CLINIC_RESCHEDULE_WRITE_ENABLED:-false}"
     volumes:
       - api-credentials:/run/clinic-demo:ro
     healthcheck:
@@ -88,7 +89,10 @@ services:
       retries: 20
   patient-h5:
     <<: *web
-    build: ../patient-mini
+    build:
+      context: ../patient-mini
+      args:
+        VITE_RESCHEDULE_ENABLED: "${VITE_RESCHEDULE_ENABLED:-false}"
     ports:
       - "127.0.0.1:${PATIENT_PORT:-15612}:80"
 volumes:

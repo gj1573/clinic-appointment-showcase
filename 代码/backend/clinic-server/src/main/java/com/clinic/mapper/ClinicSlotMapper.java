@@ -85,6 +85,16 @@ public interface ClinicSlotMapper {
     @ResultMap("clinicSlot")
     List<ClinicSlot> listByDate(LocalDate date);
 
+    @Select(SLOTS + """
+            WHERE s.doctor_id=#{doctor} AND s.id<>#{source} AND s.status='OPEN' AND s.closed_at IS NULL
+              AND s.remaining>0 AND s.service_date>=#{today}
+              AND NOT EXISTS (SELECT 1 FROM appointment a WHERE a.slot_id=s.id AND a.active_patient_id=#{patient})
+            ORDER BY s.service_date,s.period,s.id
+            """)
+    @ResultMap("clinicSlot")
+    List<ClinicSlot> alternatives(@Param("doctor") long doctor, @Param("source") long source,
+                                  @Param("patient") long patient, @Param("today") LocalDate today);
+
     @Select(BY_DATE + " AND s.status='OPEN' AND s.closed_at IS NULL AND d.id = #{departmentId} ORDER BY s.period, s.doctor_id")
     @ResultMap("clinicSlot")
     List<ClinicSlot> listByDepartment(@Param("departmentId") long departmentId, @Param("date") LocalDate date);

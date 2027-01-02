@@ -72,3 +72,11 @@ node scripts/demo/export-queue.mjs $run
 | 浏览器与微信 | K2、L、S 分别加载 [browser-ch11](browser-ch11.mjs)、[browser-ch12](browser-ch12.mjs)、[browser-ch19](browser-ch19.mjs)。微信构建后运行 `node --test scripts/mini-ch12.test.mjs`。压测工具自测用 `node --test scripts/load-ch17.test.mjs scripts/load-ch18.test.mjs` |
 | 手动分阶段复现 | 从 `代码` 按[独立库步骤](../../演示与验证.md)设置时钟、测试账号与隔离库。用 [Initialize-ClinicDemo.ps1](Initialize-ClinicDemo.ps1) 初始化，[seed-ch05-demo](seed-ch05-demo.mjs) 和 [seed-ch06-legacy](seed-ch06-legacy.mjs) 写入夹具。手动建的库需自行保留或清理 |
 | 运行器子进程与手动验收 | [挂号](verify-ch03.mjs)、[接诊](verify-ch04.mjs)、[签到](verify-ch06.mjs)、[重排](verify-ch07.mjs)、[收诊](verify-ch08.mjs)、[停诊](verify-ch09.mjs)、[确认](verify-ch10.mjs) 仍接受原环境变量和分阶段参数，直接运行会写指定测试库，结果见标准输出 |
+
+## 预约改签
+
+从 backend 目录完成 `./scripts/build-ch11.ps1 -Install` 并按浏览器回归配置 Playwright 和 NODE_PATH。该脚本为 H5 和演示微信包打开改签入口。核对 mysql、mysqld、java 在 PATH。默认端口 18611、18612、15611、15612 必须空闲。与其他回归串行执行。
+
+- `node scripts/regression/verify-reschedule.mjs` 运行 W1–W24 和[独立核账](regression/reschedule/check-ledger.sql)，保留原六项核账。
+- 追加一个 `--story=US1`、`--story=US2`、`--story=US3` 或 `--story=US4` 分别定位选场、并发恢复、候补、历史接诊。另可单跑 `--schema` 或 `--pause`，局部运行不代表全组通过。
+- [入口实现](verify-ch23.mjs)只在回环地址的本轮专用库运行。注错、锁等待和断连不得用于业务库。查看 `.local/evidence/run-*/W.txt` 的阶段、耗时和核账，失败先检查就绪、测试时钟、端口和对应服务日志。日志仅本机诊断，禁止上传完整请求和密钥。

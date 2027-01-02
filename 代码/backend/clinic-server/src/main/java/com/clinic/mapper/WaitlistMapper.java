@@ -84,7 +84,18 @@ public interface WaitlistMapper {
             UPDATE waitlist_entry SET status=#{status}
             WHERE appointment_id=#{appointment} AND status IN ('OFFERED','CONFIRMED')
             """)
-    void transition(@Param("appointment") long appointment, @Param("status") String status);
+    int transition(@Param("appointment") long appointment, @Param("status") String status);
+
+    // 来源必须与原候补及已确认状态相符。普通挂号或前次改签生成的新单不得关联候补。
+    @Select("""
+            SELECT CASE WHEN a.request_id LIKE 'waitlist-%' THEN
+                     IF(w.status='CONFIRMED' AND w.slot_id=a.slot_id AND w.patient_id=a.patient_id
+                        AND w.owner_user_id=a.owner_user_id AND a.request_id=CONCAT('waitlist-',w.id),1,-1)
+                   ELSE IF(w.id IS NULL,0,-1) END
+            FROM appointment a LEFT JOIN waitlist_entry w ON w.appointment_id=a.id
+            WHERE a.id=#{id}
+            """)
+    int expectedTransition(long id);
 
     @Update("""
             UPDATE waitlist_entry w LEFT JOIN appointment a ON a.id=w.appointment_id
